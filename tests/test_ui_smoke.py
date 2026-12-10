@@ -1,0 +1,66 @@
+"""Offscreen UI smoke test: main window builds, imports receipts, loads dropdowns via the worker."""
+import os
+import time
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+from PySide6.QtGui import QColor, QImage  # noqa: E402
+
+from igloo_app import company  # noqa: E402
+from igloo_app.models import FormOptions, Option, Participant  # noqa: E402
+from igloo_app.store import Store  # noqa: E402
+from igloo_app.ui import worker  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+def pump(app, cond, timeout=3.0):
+    end = time.time() + timeout
+    while time.time() < end and not cond():
+        app.processEvents()
+        time.sleep(0.02)
+    return cond()
+
+
+def test_worker_delivers_on_ui_thread(app):
+    import threading
+    main, out = threading.get_ident(), []
+    worker.run(lambda: 7, on_done=lambda r: out.append((r, threading.get_ident() == main)))
+    worker.run(lambda: 1 / 0, on_failed=lambda e: out.append(type(e).__name__))
+    assert pump(app, lambda: len(out) == 2)
+    assert (7, True) in out and "ZeroDivisionError" in out
+
+
+def test_main_window_import_and_dropdowns(app, tmp_path):
+    from igloo_app.ui.main_window import MainWindow
+
+    class Svc:
+        def recent_open_draft_id(self):
+            return "e1"
+
+        def form_options(self, eid):
+            return FormOptions(categories=[Option("ProjectLunch", "Project - Lunch")],
+                               cost_objects=[Option("c1", "Project Delivery")], tags={},
+                               currencies=["AUD"], loaded_from_expense=eid)
+
+    rec = tmp_path / "receipts"
+    rec.mkdir()
+    img = QImage(60, 90, QImage.Format.Format_RGB32)
+    for i, colour in enumerate(("white", "gray")):
+        img.fill(QColor(colour))
+        img.save(str(rec / f"r{i}.png"))
+    (rec / "notes.txt").write_text("ignored")
+    store = Store.for_user(tmp_path, "u1")
+    w = MainWindow(Svc(), store, company.load(tmp_path), Participant(email="me@x.com", name="Me"), "Me", lambda: None)
+    w.add_paths([str(rec)])
+    w.add_paths([str(rec / "r0.png")])        # same file again is skipped
+    assert w.model.rowCount() == 2
+    assert pump(app, lambda: w.fo is not None and w.fo.loaded_from_expense == "e1")
+    assert [p.email for p in w.items[0].participants] == ["me@x.com"]
+    assert len(store.load_items()) == 2
+    w.close()
