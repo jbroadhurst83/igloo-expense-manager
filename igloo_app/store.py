@@ -3,12 +3,23 @@ from __future__ import annotations
 
 import json
 import re
+import functools
 import sqlite3
+import threading
 import time
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from .models import ExpenseItem, FormOptions, Participant, Preset, Stage
+
+
+def _locked(fn):
+    """Run a whole store operation under the store's lock: worker and UI threads share one connection."""
+    @functools.wraps(fn)
+    def wrapper(self, *a, **k):
+        with self._lock:
+            return fn(self, *a, **k)
+    return wrapper
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated REAL NOT NULL);
@@ -41,6 +52,7 @@ class Store:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
+        self._lock = threading.RLock()
         self.db = sqlite3.connect(str(path), check_same_thread=False)
         self.db.executescript(SCHEMA)
         self.db.commit()
@@ -50,10 +62,12 @@ class Store:
         safe = re.sub(r"[^A-Za-z0-9_-]", "_", str(user_id))
         return cls(data_dir / "users" / safe / "expenses.db")
 
+    @_locked
     def close(self) -> None:
         self.db.close()
 
     # -- items --------------------------------------------------------------
+    @_locked
     def save_item(self, item: ExpenseItem) -> None:
         self.db.execute(
             "INSERT OR REPLACE INTO items (id, data, updated) VALUES (?, ?, ?)",
@@ -61,19 +75,23 @@ class Store:
         )
         self.db.commit()
 
+    @_locked
     def save_items(self, items: Iterable[ExpenseItem]) -> None:
         for i in items:
             self.save_item(i)
 
+    @_locked
     def load_items(self) -> list[ExpenseItem]:
         rows = self.db.execute("SELECT data FROM items ORDER BY updated").fetchall()
         return [ExpenseItem.from_dict(json.loads(r[0])) for r in rows]
 
+    @_locked
     def delete_item(self, item_id: str) -> None:
         self.db.execute("DELETE FROM items WHERE id = ?", (item_id,))
         self.db.commit()
 
     # -- ledger / duplicate prevention --------------------------------------
+    @_locked
     def record(self, item: ExpenseItem, stage: Stage, detail: str = "") -> None:
         """Write-ahead record of a remote step, committed before moving on."""
         item.stage = stage
@@ -95,10 +113,12 @@ class Store:
             )
         self.save_item(item)
 
+    @_locked
     def uploaded_expense_for(self, sha256: str) -> Optional[str]:
         row = self.db.execute("SELECT expense_id FROM uploaded WHERE sha256 = ?", (sha256,)).fetchone()
         return row[0] if row else None
 
+    @_locked
     def history(self, limit: int = 500) -> list[dict[str, Any]]:
         rows = self.db.execute(
             "SELECT item_id, sha256, stage, expense_id, detail, ts FROM ledger ORDER BY seq DESC LIMIT ?", (limit,)
@@ -107,6 +127,7 @@ class Store:
         return [dict(zip(keys, r)) for r in rows]
 
     # -- learning -----------------------------------------------------------
+    @_locked
     def learn_category(self, merchant: str, category_id: str) -> None:
         k = merchant_key(merchant)
         if not k or not category_id:
@@ -118,6 +139,7 @@ class Store:
         )
         self.db.commit()
 
+    @_locked
     def preferred_category(self, merchant: str) -> Optional[str]:
         row = self.db.execute(
             "SELECT category_id FROM merchant_prefs WHERE merchant_key = ? ORDER BY uses DESC LIMIT 1",
@@ -126,12 +148,14 @@ class Store:
         return row[0] if row else None
 
     # -- presets ------------------------------------------------------------
+    @_locked
     def save_preset(self, p: Preset) -> None:
         from dataclasses import asdict
 
         self.db.execute("INSERT OR REPLACE INTO presets (id, data) VALUES (?, ?)", (p.id, json.dumps(asdict(p))))
         self.db.commit()
 
+    @_locked
     def load_presets(self) -> list[Preset]:
         out = []
         for (data,) in self.db.execute("SELECT data FROM presets").fetchall():
@@ -140,11 +164,13 @@ class Store:
             out.append(Preset(**d))
         return sorted(out, key=lambda p: p.name.lower())
 
+    @_locked
     def delete_preset(self, preset_id: str) -> None:
         self.db.execute("DELETE FROM presets WHERE id = ?", (preset_id,))
         self.db.commit()
 
     # -- colleagues (participants) ------------------------------------------
+    @_locked
     def remember_colleague(self, p: Participant, used: bool = False) -> None:
         self.db.execute(
             "INSERT INTO colleagues (email, name, user_id, uses, last_used) VALUES (?,?,?,?,?) "
@@ -155,6 +181,7 @@ class Store:
         )
         self.db.commit()
 
+    @_locked
     def colleagues(self, query: str = "", limit: int = 20) -> list[Participant]:
         q = f"%{query.lower()}%"
         rows = self.db.execute(
@@ -165,17 +192,21 @@ class Store:
         return [Participant(email=e, name=n or "", user_id=u or "") for e, n, u in rows]
 
     # -- cached form options --------------------------------------------------
+    @_locked
     def put(self, key: str, value: Any) -> None:
         self.db.execute("INSERT OR REPLACE INTO kv (key, data) VALUES (?, ?)", (key, json.dumps(value)))
         self.db.commit()
 
+    @_locked
     def get(self, key: str, default: Any = None) -> Any:
         row = self.db.execute("SELECT data FROM kv WHERE key = ?", (key,)).fetchone()
         return json.loads(row[0]) if row else default
 
+    @_locked
     def cached_form_options(self) -> Optional[FormOptions]:
         d = self.get("form_options")
         return FormOptions.from_dict(d) if d else None
 
+    @_locked
     def cache_form_options(self, fo: FormOptions) -> None:
         self.put("form_options", fo.to_dict())

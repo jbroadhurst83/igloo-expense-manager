@@ -314,3 +314,23 @@ def test_clearing_saved_category_is_flagged(env):
     wf.save_to_perk(item, fo)
     item.category_id = ""
     assert any("Category is already set" in e for e in validate(item, fo, DEFAULT))
+
+
+def test_store_is_safe_across_threads(tmp_path):
+    import threading
+    s = Store.for_user(tmp_path, "t")
+    items = [ExpenseItem(path=f"{i}.pdf", sha256=str(i)) for i in range(40)]
+    errors = []
+
+    def hammer(chunk):
+        try:
+            for _ in range(20):
+                for it in chunk:
+                    s.record(it, Stage.READ_BY_PERK, "x")
+                    s.save_items(chunk)
+        except Exception as e:   # pragma: no cover - the failure we guard against
+            errors.append(e)
+    ts = [threading.Thread(target=hammer, args=(items[i::4],)) for i in range(4)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert not errors and len(s.load_items()) == 40

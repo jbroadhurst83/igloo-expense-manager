@@ -395,7 +395,7 @@ class MainWindow(QMainWindow):
     def _set_busy(self, busy: bool, text: str = "") -> None:
         self.busy = busy
         # Nothing may change the receipts while Perk calls are running.
-        for w in (self.b_read, self.b_save, self.b_submit, self.b_bulk, self.b_preset, self.b_imp, self.b_dir,
+        for w in (self.b_read, self.b_save, self.b_submit, self.b_bulk, self.b_preset, self.b_save_local, self.b_imp, self.b_dir,
                   self.b_rm, self.form, self.menuBar()):
             w.setEnabled(not busy)
         self.setAcceptDrops(not busy)
@@ -412,7 +412,8 @@ class MainWindow(QMainWindow):
             for i, it in enumerate(items, 1):
                 try:
                     fn(it)
-                    results.append((it, ""))
+                    # Some steps finish but leave work outstanding (e.g. participants not verified).
+                    results.append((it, it.last_error or ""))
                 except DuplicateReceipt as e:
                     it.last_error = str(e)
                     self.store.save_item(it)
@@ -430,7 +431,7 @@ class MainWindow(QMainWindow):
             self._refresh_table(self.table.currentIndex().row())
             self.form.set_options(self.fo)   # first upload may have just loaded the dropdowns
             fails = [f"• {it.file_name}: {err}" for it, err in res if err]
-            msg = f"{label}: {ok} of {len(res)} succeeded."
+            msg = f"{label}: {ok} of {len(res)} completed."
             if fails:
                 QMessageBox.warning(self, label, msg + "\n\n" + "\n".join(fails[:15]))
             else:

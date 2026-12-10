@@ -56,6 +56,7 @@ class Workflow:
                        ocr_timeout: float = 180) -> ExpenseItem:
         if item.stage in (Stage.AMBIGUOUS,):
             raise PerkToolError("This receipt's upload state is unknown. Check it in Perk before retrying.")
+        item.last_error = ""   # a fresh attempt; any problem below sets it again
         if item.stage == Stage.IMPORTED:
             problems = file_problems(item.path)
             if problems:
@@ -218,6 +219,7 @@ class Workflow:
         errs = validate(item, fo, self.cfg)
         if errs:
             raise PerkToolError(errs[0])
+        item.last_error = ""
         patch = self.build_patch(item)
         people = [p.email.lower() for p in item.participants]
         self.svc.update_expense(item.perk_expense_id, patch)   # idempotent PATCH
