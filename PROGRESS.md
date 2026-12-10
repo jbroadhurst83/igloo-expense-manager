@@ -3,7 +3,19 @@
 ## Status (2026-12-10)
 
 Phase 1, integration feasibility. Research done; sign-in and discovery utility
-built and tested offline. **Waiting on a live run against a real Perk account.**
+built and tested offline. Live OAuth discovery and redirect checks passed against
+production Perk (no sign-in). **Waiting on a live sign-in and report run.**
+
+## Live checks against mcp.perk.com (2026-12-10, no account used)
+
+- Unauthenticated initialize returns 401 with RFC 9728 metadata. Authorization server `https://mcp.perk.com/api/mcp`
+  (authorize, token, register, revoke under it). PKCE `S256` only. Public clients (`none`) allowed.
+  Also supports client ID metadata documents.
+- DCR accepted `http://127.0.0.1:<port>/callback`, `http://localhost:<port>/callback`, portless and other paths.
+- The authorize step accepted the loopback redirects too (302 to `https://app.perk.com/oauth2/mcp-authorize/`).
+- A non-loopback redirect (`https://evil.example.com/callback`) is refused at registration: `invalid_redirect_uri`.
+- So **a custom desktop client with a localhost callback is supported**, and callback allowlisting was not the cause
+  of the prototype's `TypeError`.
 
 ## Recommended approach: Option B, official Perk MCP server
 
@@ -34,19 +46,18 @@ built and tested offline. **Waiting on a live run against a real Perk account.**
 
 ## Open questions (need a live account)
 
-1. Does Perk accept a custom client's localhost redirect? `probe-redirects` then `login` will show it.
-2. Participants: not mentioned anywhere in the docs; `expenses_update_expense` lists memo, category, cost object and trip only.
-3. Expense type: create supports receipt / mileage / per diem; is Igloo's "Expense type" that, or a custom field or tag?
-4. Cost object vs "cost centers" in form options: same thing?
-5. Company Card: form options return payment methods and cards; how create accepts them.
-6. Drafts: create and submit are separate tools, so created expenses are probably unsubmitted, but unconfirmed.
-7. Receipt recognition: does create-from-receipt run Perk's OCR?
-8. Employee directory: `identity_search_users` is described as admin-oriented; may be refused for normal employees.
-9. Receipt formats accepted by the signed-URL upload (PDF, JPG, PNG, HEIC?).
+1. Participants: not mentioned anywhere in the docs; `expenses_update_expense` lists memo, category, cost object and trip only.
+2. Expense type: create supports receipt / mileage / per diem; is Igloo's "Expense type" that, or a custom field or tag?
+3. Cost object vs "cost centers" in form options: same thing?
+4. Company Card: form options return payment methods and cards; how create accepts them.
+5. Drafts: create and submit are separate tools, so created expenses are probably unsubmitted, but unconfirmed.
+6. Receipt recognition: does create-from-receipt run Perk's OCR?
+7. Employee directory: `identity_search_users` is described as admin-oriented; may be refused for normal employees.
+8. Receipt formats accepted by the signed-URL upload (PDF, JPG, PNG, HEIC?).
 
 ## Next steps
 
-1. Jesse runs `discover`, `probe-redirects`, `login`, `report` on Windows and shares `REPORT.md` and `tools.json`.
+1. Jesse runs `login` then `report` on Windows and shares `REPORT.md` and `tools.json`.
 2. Map Igloo's five company fields to real schema fields; decide B vs D.
 3. With Jesse's explicit approval, create one test expense (sandbox if Perk provides one), upload a receipt, confirm it stays a draft, then delete or edit it.
 4. Then Phase 2: PySide6 app on top of `igloo_perk`.
