@@ -1,0 +1,751 @@
+"""Main window: receipt queue | preview | expense details, with a summary toolbar."""
+from __future__ import annotations
+
+import logging
+import os
+from collections import defaultdict
+from pathlib import Path
+
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt
+from PySide6.QtGui import QAction, QColor, QFont, QFontMetrics, QPainter, QPen, QStandardItem, QStandardItemModel
+from PySide6.QtWidgets import (
+    QAbstractItemView, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
+    QMessageBox, QPushButton, QSizePolicy, QSplitter, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableView, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+)
+
+from igloo_perk.config import logs_dir
+
+from ..company import CompanyConfig
+from ..models import ExpenseItem, FormOptions, Participant, Stage, sha256_file
+from ..service import RECEIPT_TYPES, PerkService
+from .. import projects
+from ..store import UNCONFIRMED, Store
+from ..validation import validate
+from ..workflow import DuplicateReceipt, Workflow
+from . import theme, worker
+from .dialogs import FieldPicker, PresetsDialog, apply_values, preset_values, stale_preset_values
+from .form import ExpenseForm
+from .preview import ReceiptPreview
+from .projects_dialog import MOVE_KEY, ProjectsDialog
+
+log = logging.getLogger(__name__)
+
+STAGE_TEXT = {
+    Stage.IMPORTED: "Not sent",
+    Stage.UPLOAD_REQUESTED: "Uploading…",
+    Stage.RECEIPT_UPLOADED: "Perk is reading",
+    Stage.READ_BY_PERK: "Review",
+    Stage.FIELDS_SAVED: "Add participants",
+    Stage.PARTICIPANTS_SAVED: "Saved to Perk",
+    Stage.SUBMITTED: "Submitted",
+    Stage.AMBIGUOUS: "Check in Perk",
+    Stage.ERROR: "Error",
+}
+COLS = ["", "Receipt", "Amount", "Project", "Status"]
+SUBTITLE = Qt.ItemDataRole.UserRole + 1
+
+
+class TickCell(QStyledItemDelegate):
+    """Our own tick box, centred in its column, so the platform style can never clip it."""
+    SIZE = 18
+
+    def paint(self, painter, option, index):
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.features &= ~QStyleOptionViewItem.ViewItemFeature.HasCheckIndicator
+        opt.text = ""
+        opt.widget.style().drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+        on = index.data(Qt.ItemDataRole.CheckStateRole) == Qt.CheckState.Checked.value or \
+            index.data(Qt.ItemDataRole.CheckStateRole) == Qt.CheckState.Checked
+        hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        n = self.SIZE
+        box = QRectF(option.rect.center().x() - n / 2 + 1, option.rect.center().y() - n / 2 + 1, n - 1, n - 1)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(theme.BLUE if on or hover else "#aab2bb"), 1.5))
+        painter.setBrush(QColor(theme.BLUE if on else "white"))
+        painter.drawRoundedRect(box, 4, 4)
+        if on:
+            pen = QPen(QColor("white"), 2)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            x, y = box.left(), box.top()
+            painter.drawPolyline([QPointF(x + n * 0.26, y + n * 0.52), QPointF(x + n * 0.43, y + n * 0.68),
+                                  QPointF(x + n * 0.74, y + n * 0.34)])
+        painter.restore()
+
+    def editorEvent(self, event, model, option, index):
+        if event.type() == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton \
+                and option.rect.contains(event.position().toPoint()):
+            cur = model.data(index, Qt.ItemDataRole.CheckStateRole)
+            on = cur in (Qt.CheckState.Checked, Qt.CheckState.Checked.value)
+            model.setData(index, Qt.CheckState.Unchecked if on else Qt.CheckState.Checked, Qt.ItemDataRole.CheckStateRole)
+            return True
+        return super().editorEvent(event, model, option, index)
+
+
+class ReceiptCell(QStyledItemDelegate):
+    """Two lines in one cell: merchant on top, file name underneath in grey. Both elide to fit."""
+
+    def paint(self, painter, option, index):
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        title, sub = opt.text, index.data(SUBTITLE) or ""
+        if not title:
+            title, sub = sub, ""
+        opt.text = ""
+        opt.widget.style().drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+        r = option.rect.adjusted(10, 0, -8, 0)
+        painter.save()
+        f = QFont(opt.font)
+        fm = QFontMetrics(f)
+        if sub:
+            small = QFont(f)
+            small.setPointSizeF(f.pointSizeF() * 0.85)
+            sfm = QFontMetrics(small)
+            top = r.top() + (r.height() - fm.height() - sfm.height()) // 2
+            painter.setPen(QColor(theme.INK))
+            painter.setFont(f)
+            painter.drawText(QRect(r.left(), top, r.width(), fm.height()), Qt.AlignmentFlag.AlignLeft,
+                             fm.elidedText(title, Qt.TextElideMode.ElideRight, r.width()))
+            painter.setPen(QColor(theme.MUTED))
+            painter.setFont(small)
+            painter.drawText(QRect(r.left(), top + fm.height(), r.width(), sfm.height()), Qt.AlignmentFlag.AlignLeft,
+                             sfm.elidedText(sub, Qt.TextElideMode.ElideMiddle, r.width()))
+        else:
+            painter.setPen(QColor(theme.INK))
+            painter.drawText(r, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                             fm.elidedText(title, Qt.TextElideMode.ElideMiddle, r.width()))
+        painter.restore()
+
+
+def short_date(iso: str) -> str:
+    import datetime as dt
+    try:
+        return dt.date.fromisoformat(iso).strftime("%d %b").lstrip("0")
+    except ValueError:
+        return ""
+
+
+def usable_preset_values(p, fo: FormOptions | None) -> dict:
+    """Preset values minus any that Perk no longer offers."""
+    vals = preset_values(p)
+    if not fo:
+        return vals
+    if "category" in vals and fo.categories and not fo.name_of("categories", vals["category"]):
+        vals.pop("category")
+    if "cost" in vals and fo.cost_objects and not fo.name_of("cost_objects", vals["cost"]):
+        vals.pop("cost")
+    for k in [k for k in vals if k.startswith("tag:")]:
+        d = k[4:]
+        if fo.tags.get(d) and not fo.name_of("tag", vals[k], d):
+            vals.pop(k)
+    return vals
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, service: PerkService, store: Store, cfg: CompanyConfig, me: Participant,
+                 user_label: str, on_sign_out, participants_writer=None):
+        super().__init__()
+        self.svc, self.store, self.cfg, self.me = service, store, cfg, me
+        self.on_sign_out = on_sign_out
+        self.wf = Workflow(service, store, cfg, me=me, participants_writer=participants_writer)
+        self.items: list[ExpenseItem] = store.load_items()
+        self.fo: FormOptions | None = store.cached_form_options()
+        self.projects = store.load_projects()
+        self.busy = False
+        self.setWindowTitle("Igloo Expense Manager")
+        self.resize(1440, 880)
+        self.setAcceptDrops(True)
+        self.user_label = user_label
+        self.setWindowIcon(theme.app_icon())
+        self._build_menu(user_label)
+        self._build_body()
+        self._refresh_table()
+        self.form.set_options(self.fo)
+        self.form.set_projects(self.projects)
+        self.refresh_options()
+
+    # ------------------------------------------------------------------ layout
+    def _build_menu(self, user_label: str) -> None:
+        mb = self.menuBar()
+        f = mb.addMenu("&File")
+        for text, fn in (("Import a Receipt…", self.import_files), ("Add Folder…", self.import_folder),
+                         ("Upload history", self.show_history), ("Quit", self.close)):
+            a = QAction(text, self)
+            a.triggered.connect(fn)
+            f.addAction(a)
+        t = mb.addMenu("&Tools")
+        for text, fn in (("Projects (travel dates)…", self.edit_projects), ("Presets…", self.presets), ("Refresh Perk dropdowns", self.refresh_options),
+                         ("Connection diagnostics", self.diagnostics)):
+            a = QAction(text, self)
+            a.triggered.connect(fn)
+            t.addAction(a)
+        acct = mb.addMenu(user_label)
+        a = QAction("Sign out / switch account", self)
+        a.triggered.connect(self.sign_out)
+        acct.addAction(a)
+
+    def _panel(self, inner: QWidget, title: str) -> QFrame:
+        fr = QFrame(objectName="Panel")
+        lay = QVBoxLayout(fr)
+        lay.setContentsMargins(0, 8, 0, 0)
+        hdr = QLabel(title, objectName="Section")
+        hdr.setContentsMargins(14, 4, 14, 4)
+        lay.addWidget(hdr)
+        lay.addWidget(inner, 1)
+        return fr
+
+    def _build_body(self) -> None:
+        # Left: queue
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(8, 0, 8, 8)
+        btns = QHBoxLayout()
+        self.b_imp = QPushButton("Import a Receipt", objectName="Primary")
+        self.b_imp.clicked.connect(self.import_files)
+        self.b_dir = QPushButton("Add Folder")
+        self.b_dir.clicked.connect(self.import_folder)
+        self.b_rm = QPushButton("Remove")
+        self.b_rm.clicked.connect(self.remove_selected)
+        for b in (self.b_imp, self.b_dir, self.b_rm):
+            btns.addWidget(b)
+        ll.addLayout(btns)
+        self.model = QStandardItemModel(0, len(COLS))
+        self.model.setHorizontalHeaderLabels(COLS)
+        self.table = QTableView()
+        self.table.setModel(self.model)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().hide()
+        self.table.setShowGrid(False)
+        self.table.setWordWrap(False)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)   # long file names: "20250123…046.jpg"
+        self.table.setFocusPolicy(Qt.FocusPolicy.NoFocus)          # no dotted focus box on a cell
+        self.table.verticalHeader().setDefaultSectionSize(50)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        hh = self.table.horizontalHeader()
+        hh.setMinimumSectionSize(30)
+        hh.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        # Tick box fixed; Receipt and Merchant share the spare width; the short columns fit their text.
+        hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        hh.resizeSection(0, 44)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.table.setItemDelegateForColumn(0, TickCell(self.table))
+        self.table.setItemDelegateForColumn(1, ReceiptCell(self.table))
+        self.table.setItemDelegateForColumn(2, ReceiptCell(self.table))   # amount, date underneath
+        self.table.selectionModel().currentRowChanged.connect(lambda cur, _: self._select(cur.row()))
+        self.model.itemChanged.connect(self._check_changed)
+        ll.addWidget(self.table, 1)
+        hint = QLabel("Drag receipts or a folder here. PDF, JPG, PNG, HEIC, WEBP up to 10 MB.", objectName="Help")
+        hint.setWordWrap(True)
+        ll.addWidget(hint)
+
+        self.preview = ReceiptPreview()
+        self.form = ExpenseForm(self.cfg, lambda: self.store)
+        self.form.changed.connect(self._item_edited)
+        self.form.project_picked.connect(self._project_picked)
+
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.addWidget(self._panel(left, "Receipts"))
+        split.addWidget(self._panel(self.preview, "Preview"))
+        split.addWidget(self._panel(self.form, "Expense details"))
+        # The receipt list keeps enough room to read; the preview gives way first on small screens.
+        left.setMinimumWidth(470)
+        self.form.setMinimumWidth(320)
+        self.preview.setMinimumWidth(220)
+        split.setChildrenCollapsible(False)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 2)
+        split.setStretchFactor(2, 2)
+        split.setSizes([560, 420, 440])
+
+        # Bottom toolbar
+        bar = QFrame(objectName="Toolbar")
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(14, 8, 14, 8)
+        self.summary = QLabel("")
+        self.summary.setMinimumWidth(0)   # long totals mustn't force the window wider than the screen
+        self.summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        bl.addWidget(self.summary, 1)
+        self.b_bulk = QPushButton("Bulk edit…")
+        self.b_bulk.clicked.connect(self.bulk_edit)
+        self.b_projects = QPushButton("Projects…")
+        self.b_projects.setToolTip("Your trips: name and travel dates. Receipts in those dates are assigned automatically.")
+        self.b_projects.clicked.connect(self.edit_projects)
+        self.b_preset = QPushButton("Presets…")
+        self.b_preset.clicked.connect(self.presets)
+        self.b_save_local = QPushButton("Save locally")
+        self.b_save_local.clicked.connect(self.save_local)
+        self.b_read = QPushButton("Read Receipts", objectName="Primary")
+        self.b_read.setToolTip("Upload receipts. Perk creates a draft for each and reads the details.")
+        self.b_read.clicked.connect(self.send_to_perk)
+        self.b_save = QPushButton("Save to Perk", objectName="Primary")
+        self.b_save.setToolTip("Save your reviewed fields and participants to the Perk drafts.")
+        self.b_save.clicked.connect(self.save_to_perk)
+        self.b_submit = QPushButton("Submit for approval…")
+        self.b_submit.clicked.connect(self.submit)
+        for b in (self.b_projects, self.b_bulk, self.b_preset, self.b_save_local, self.b_read, self.b_save, self.b_submit):
+            bl.addWidget(b)
+
+        # Brand bar: Igloo mark + product name, signed-in user on the right.
+        brand = QFrame(objectName="Brand")
+        brl = QHBoxLayout(brand)
+        brl.setContentsMargins(14, 4, 18, 4)
+        mark = QLabel()
+        mark.setPixmap(theme.logo_pixmap(46))
+        brl.addWidget(mark)
+        brl.addSpacing(8)
+        brl.addWidget(QLabel("Expense Manager", objectName="BrandTitle"))
+        brl.addStretch(1)
+        brl.addWidget(QLabel(self.user_label, objectName="BrandUser"))
+
+        page = QWidget(objectName="Page")
+        root = QVBoxLayout(page)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(brand)
+        body = QWidget()
+        pl = QVBoxLayout(body)
+        pl.setContentsMargins(10, 10, 10, 0)
+        root.addWidget(body, 1)
+        pl.addWidget(split, 1)
+        pl.addWidget(bar)
+        self.setCentralWidget(page)
+        self.status = self.statusBar()
+
+    # ------------------------------------------------------------------ table
+    def _refresh_table(self, keep_row: int | None = None) -> None:
+        self._filling = True
+        checked = {it.id for it in self.checked_items()} if self.model.rowCount() else set()
+        self.model.setRowCount(0)
+        for it in self.items:
+            chk = QStandardItem()
+            chk.setCheckable(True)
+            chk.setCheckState(Qt.CheckState.Checked if it.id in checked else Qt.CheckState.Unchecked)
+            errs = validate(it, self.fo, self.cfg) if it.stage.in_perk else []
+            status = STAGE_TEXT.get(it.stage, it.stage.value)
+            if it.stage == Stage.READ_BY_PERK and not errs:
+                status = "Ready"
+            if it.dirty and it.stage in (Stage.FIELDS_SAVED, Stage.PARTICIPANTS_SAVED):
+                status = "Edited"
+            st = QStandardItem(status)
+            st.setToolTip(it.last_error or "; ".join(it.perk_warnings) or status)
+            colour = theme.OK if it.stage in (Stage.PARTICIPANTS_SAVED, Stage.SUBMITTED) and not it.dirty else (
+                theme.ERROR if it.stage in (Stage.ERROR, Stage.AMBIGUOUS) or it.last_error else (
+                    theme.WARN if errs or it.perk_warnings else theme.MUTED))
+            st.setForeground(QColor(colour))
+            row = [chk, self._receipt_cell(it), self._amount_cell(it),
+                   QStandardItem(self._project_name(it.project_id)), st]
+            for c in row[1:]:
+                c.setEditable(False)
+            row[0].setData(it.id, Qt.ItemDataRole.UserRole)
+            self.model.appendRow(row)
+        self._filling = False
+        # Project column only once a receipt has a project, so it doesn't eat space for nothing.
+        self.table.setColumnHidden(3, not any(it.project_id for it in self.items))
+        hh = self.table.horizontalHeader()   # long trip names elide rather than squeeze the receipt column
+        hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+        hh.resizeSection(3, min(max(self.table.sizeHintForColumn(3), 80), 140))
+        if keep_row is not None and 0 <= keep_row < len(self.items):
+            self.table.selectRow(keep_row)
+        self._update_summary()
+
+    @staticmethod
+    def _receipt_cell(it: ExpenseItem) -> QStandardItem:
+        cell = QStandardItem(it.merchant or it.file_name)
+        cell.setData(it.file_name if it.merchant else "", SUBTITLE)
+        cell.setToolTip(f"{it.merchant}\n{it.path}" if it.merchant else it.path)
+        return cell
+
+    @staticmethod
+    def _amount_cell(it: ExpenseItem) -> QStandardItem:
+        cell = QStandardItem(f"{it.total_amount:,.2f} {it.currency}" if it.total_amount else "")
+        cell.setData(short_date(it.expense_date), SUBTITLE)
+        return cell
+
+    def _project_name(self, pid: str) -> str:
+        return next((p.name for p in self.projects if p.id == pid), "") if pid else ""
+
+    def _check_changed(self, _item) -> None:
+        if not getattr(self, "_filling", False):
+            self._update_summary()
+
+    def checked_items(self) -> list[ExpenseItem]:
+        ids = {self.model.item(r, 0).data(Qt.ItemDataRole.UserRole) for r in range(self.model.rowCount())
+               if self.model.item(r, 0).checkState() == Qt.CheckState.Checked}
+        return [it for it in self.items if it.id in ids]
+
+    def target_items(self) -> list[ExpenseItem]:
+        """Ticked receipts, or the one currently shown."""
+        chosen = self.checked_items()
+        if chosen:
+            return chosen
+        r = self.table.currentIndex().row()
+        return [self.items[r]] if 0 <= r < len(self.items) else []
+
+    def _select(self, row: int) -> None:
+        it = self.items[row] if 0 <= row < len(self.items) else None
+        self.preview.show_file(it.path if it else "", it.rotation if it else 0)
+        self.form.load(it)
+
+    def _item_edited(self, it: ExpenseItem) -> None:
+        self.store.save_item(it)
+        r = self.items.index(it)
+        cell = self._receipt_cell(it)
+        self.model.item(r, 1).setText(cell.text())
+        self.model.item(r, 1).setData(cell.data(SUBTITLE), SUBTITLE)
+        cell = self._amount_cell(it)
+        self.model.item(r, 2).setText(cell.text())
+        self.model.item(r, 2).setData(cell.data(SUBTITLE), SUBTITLE)
+        self._update_summary()
+
+    def _update_summary(self) -> None:
+        totals = defaultdict(float)
+        ok = attention = 0
+        for it in self.items:
+            if it.total_amount:
+                totals[it.currency or "?"] += it.total_amount
+            if it.stage.in_perk and not validate(it, self.fo, self.cfg) and not it.last_error:
+                ok += 1
+            elif it.stage.in_perk or it.stage == Stage.ERROR:
+                attention += 1
+        money = "   ".join(f"{c} {v:,.2f}" for c, v in sorted(totals.items())) or "—"
+        n_checked = len(self.checked_items())
+        self.summary.setText(
+            f"<b>{len(self.items)}</b> receipts · {n_checked} ticked · totals: {money} · "
+            f"<span style='color:{theme.OK}'>{ok} valid</span> · "
+            f"<span style='color:{theme.WARN}'>{attention} need attention</span>")
+
+    # ------------------------------------------------------------------ import
+    def dragEnterEvent(self, e):  # noqa: N802
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):  # noqa: N802
+        self.add_paths([u.toLocalFile() for u in e.mimeData().urls()])
+
+    def import_files(self) -> None:
+        exts = " ".join("*" + x for x in RECEIPT_TYPES)
+        paths, _ = QFileDialog.getOpenFileNames(self, "Import a Receipt", str(Path.home()), f"Receipts ({exts})")
+        self.add_paths(paths)
+
+    def import_folder(self) -> None:
+        d = QFileDialog.getExistingDirectory(self, "Import a folder of receipts", str(Path.home()))
+        if d:
+            self.add_paths([d])
+
+    def add_paths(self, paths: list[str]) -> None:
+        files: list[str] = []
+        base: dict[str, str] = {}   # file -> folder it was imported from (project subfolders go there)
+        for p in paths:
+            if os.path.isdir(p):
+                for root, _, names in os.walk(p):
+                    for n in sorted(names):
+                        files.append(os.path.join(root, n))
+                        base[files[-1]] = p
+            else:
+                files.append(p)
+                base[p] = os.path.dirname(p)
+        files = [f for f in files if os.path.splitext(f)[1].lower() in RECEIPT_TYPES]
+        known = {it.sha256 for it in self.items}
+        added, dup_local, dup_perk = 0, 0, []
+        for f in files:
+            try:
+                h = sha256_file(f)
+            except OSError:
+                continue
+            if h in known:
+                dup_local += 1
+                continue
+            it = ExpenseItem(path=f, sha256=h, base_dir=base.get(f, os.path.dirname(f)))
+            existing = self.store.uploaded_expense_for(h)
+            if existing:
+                dup_perk.append(os.path.basename(f))
+                it.perk_warnings.append(str(DuplicateReceipt(existing)))
+                if existing == UNCONFIRMED:
+                    it.stage = Stage.AMBIGUOUS   # back to "check in Perk": retry only after the user confirms
+            if self.me:
+                it.participants = [self.me]
+            self.items.append(it)
+            self.store.save_item(it)
+            known.add(h)
+            added += 1
+        self._refresh_table(keep_row=len(self.items) - 1 if added else None)
+        msg = f"Imported {added} receipt(s)."
+        if dup_local:
+            msg += f" Skipped {dup_local} already in the list."
+        if dup_perk:
+            msg += f" {len(dup_perk)} were sent to Perk before and won't be sent again."
+        self.status.showMessage(msg, 8000)
+
+    def remove_selected(self) -> None:
+        targets = self.target_items()
+        if not targets:
+            return
+        in_perk = [t for t in targets if t.stage.in_perk]
+        text = f"Remove {len(targets)} receipt(s) from this list?"
+        if in_perk:
+            text += f"\n\n{len(in_perk)} already exist as drafts in Perk. They stay in Perk; delete them there if needed."
+        if QMessageBox.question(self, "Remove receipts", text) != QMessageBox.StandardButton.Yes:
+            return
+        for t in targets:
+            self.items.remove(t)
+            self.store.delete_item(t.id)
+        self._refresh_table()
+        self._select(-1)
+
+    # ------------------------------------------------------------------ edits
+    def bulk_edit(self) -> None:
+        targets = [t for t in self.checked_items() if t.stage != Stage.SUBMITTED]   # submitted = read-only
+        if not targets:
+            QMessageBox.information(self, "Bulk edit", "Tick the receipts you want to change first "
+                                    "(submitted expenses can't be changed here).")
+            return
+        dlg = FieldPicker(f"Bulk edit {len(targets)} receipts", self.cfg, self.fo, self.store)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            apply_values(targets, dlg.chosen())
+            self.store.save_items(targets)
+            self._refresh_table(self.table.currentIndex().row())
+            self.form.load(self.form.item)
+
+    def presets(self) -> None:
+        dlg = PresetsDialog(self.cfg, self.fo, self.store)
+        if dlg.exec() and dlg.applied:
+            targets = [t for t in self.target_items() if t.stage != Stage.SUBMITTED]
+            stale = stale_preset_values(dlg.applied, self.fo)
+            if stale:
+                QMessageBox.warning(self, "Preset out of date",
+                                    "This preset uses values Perk no longer offers: " + ", ".join(stale) +
+                                    ". Those fields were skipped; edit the preset to fix them.")
+            vals = usable_preset_values(dlg.applied, self.fo)
+            apply_values(targets, vals)
+            self.store.save_items(targets)
+            self._refresh_table(self.table.currentIndex().row())
+            self.form.load(self.form.item)
+
+    # ------------------------------------------------------------------ projects
+    def _moving(self) -> bool:
+        return bool(self.store.get(MOVE_KEY, True))
+
+    def _file_into(self, it: ExpenseItem, project) -> None:
+        if self._moving() and it.stage != Stage.SUBMITTED:
+            err = projects.file_into_project(it, project)
+            if err and err not in it.perk_warnings:
+                it.perk_warnings.append(err)
+
+    def _auto_project(self, it: ExpenseItem) -> None:
+        """After Perk has read a receipt: match its date to a project (runs in the worker)."""
+        p = projects.auto_assign(it, self.projects, self.cfg)
+        if p:
+            self._file_into(it, p)
+
+    def _project_picked(self, it: ExpenseItem, pid: str) -> None:
+        p = next((x for x in self.projects if x.id == pid), None)
+        if p:
+            projects.assign(it, p, self.cfg)
+            self._file_into(it, p)
+        else:
+            it.project_id = ""   # Perk values and file location stay as they are
+        self.store.save_item(it)
+        self._refresh_table(self.items.index(it))
+        self._select(self.items.index(it))
+
+    def edit_projects(self) -> None:
+        ProjectsDialog(self.cfg, self.fo, self.store, self).exec()
+        self.reload_projects()
+
+    def reload_projects(self) -> None:
+        """Re-read projects and assign any unassigned, already-read receipts by date."""
+        self.projects = self.store.load_projects()
+        self.form.set_projects(self.projects)
+        n = 0
+        for it in self.items:
+            if it.stage != Stage.SUBMITTED and projects.auto_assign(it, self.projects, self.cfg):
+                self._file_into(it, next(p for p in self.projects if p.id == it.project_id))
+                self.store.save_item(it)
+                n += 1
+        self._refresh_table(self.table.currentIndex().row())
+        self._select(self.table.currentIndex().row())
+        if n:
+            self.status.showMessage(f"Assigned {n} receipt(s) to projects by date.", 8000)
+
+    def save_local(self) -> None:
+        self.store.save_items(self.items)
+        self.status.showMessage("Saved on this computer.", 4000)
+
+    # ------------------------------------------------------------------ Perk
+    def refresh_options(self) -> None:
+        def load():
+            eid = self.svc.recent_open_draft_id()
+            return self.svc.form_options(eid) if eid else None
+
+        def done(fo):
+            if fo:
+                self.fo = fo
+                self.store.cache_form_options(fo)
+                self.form.set_options(fo)
+                self.status.showMessage("Dropdowns updated from Perk.", 4000)
+            elif not self.fo:
+                self.status.showMessage("Dropdowns will load after the first receipt is sent to Perk.", 8000)
+
+        worker.run(load, on_done=done, on_failed=lambda e: self.status.showMessage(f"Couldn't load dropdowns: {e}", 8000))
+
+    def _set_busy(self, busy: bool, text: str = "") -> None:
+        self.busy = busy
+        # Nothing may change the receipts while Perk calls are running.
+        for w in (self.b_read, self.b_save, self.b_submit, self.b_bulk, self.b_preset, self.b_projects, self.b_save_local, self.b_imp, self.b_dir,
+                  self.b_rm, self.form, self.menuBar()):
+            w.setEnabled(not busy)
+        self.setAcceptDrops(not busy)
+        self.form.locked = busy
+        self.form.load(self.form.item)   # re-applies the lock and read-only rules
+        if text:
+            self.status.showMessage(text)
+
+    def _run_batch(self, label: str, items: list[ExpenseItem], fn) -> None:
+        """Run fn(item) sequentially off the UI thread; one failure never stops the rest."""
+        results: list[tuple[ExpenseItem, str]] = []
+
+        def job():
+            for i, it in enumerate(items, 1):
+                try:
+                    fn(it)
+                    # Some steps finish but leave work outstanding (e.g. participants not verified).
+                    results.append((it, it.last_error or ""))
+                except DuplicateReceipt as e:
+                    it.last_error = str(e)
+                    self.store.save_item(it)
+                    results.append((it, str(e)))
+                except Exception as e:
+                    log.debug("batch item failed", exc_info=True)
+                    it.last_error = it.last_error or str(e)
+                    self.store.save_item(it)
+                    results.append((it, str(e)))
+            return results
+
+        def done(res):
+            self._set_busy(False)
+            ok = sum(1 for _, err in res if not err)
+            self._refresh_table(self.table.currentIndex().row())
+            self.form.set_options(self.fo)   # first upload may have just loaded the dropdowns
+            self._select(self.table.currentIndex().row())   # files may have moved into project folders
+            fails = [f"• {it.file_name}: {err}" for it, err in res if err]
+            msg = f"{label}: {ok} of {len(res)} completed."
+            if fails:
+                QMessageBox.warning(self, label, msg + "\n\n" + "\n".join(fails[:15]))
+            else:
+                self.status.showMessage(msg, 8000)
+
+        self._set_busy(True, f"{label}…")
+        worker.run(job, on_done=done, on_failed=lambda e: (self._set_busy(False), QMessageBox.critical(self, label, str(e))))
+
+    def send_to_perk(self) -> None:
+        pool = self.checked_items() or self.items
+        unknown = [it for it in pool if it.stage == Stage.AMBIGUOUS]
+        if unknown and self.checked_items():
+            names = "\n".join("• " + it.file_name for it in unknown[:10])
+            if QMessageBox.question(
+                    self, "Check Perk first",
+                    f"The connection dropped while creating these, so Perk may already have a draft:\n{names}\n\n"
+                    "Have you checked Perk and confirmed there's no draft for them? Choose Yes only then; "
+                    "they'll be sent again.") == QMessageBox.StandardButton.Yes:
+                for it in unknown:
+                    self.wf.allow_retry(it)
+        for it in pool:
+            if it.stage == Stage.ERROR:
+                self.wf.allow_retry(it)   # Perk refused it outright, so nothing was created
+        items = [it for it in pool
+                 if it.stage in (Stage.IMPORTED, Stage.UPLOAD_REQUESTED, Stage.RECEIPT_UPLOADED)]
+        if not items:
+            self.status.showMessage("Nothing to send: tick receipts that haven't been sent yet.", 6000)
+            return
+        if QMessageBox.question(
+                self, "Read Receipts",
+                f"Create {len(items)} draft expense(s) in your Perk account from these receipts?\n\n"
+                "Perk reads each receipt and fills in the details. Nothing is submitted for approval.") \
+                != QMessageBox.StandardButton.Yes:
+            return
+
+        def step(it):
+            self.wf.read_with_perk(it, self.fo)
+            if not self.fo and it.perk_expense_id:
+                self.fo = self.svc.form_options(it.perk_expense_id)
+                self.store.cache_form_options(self.fo)
+                self.wf.apply_defaults(it, self.fo)
+            self._auto_project(it)
+            self.store.save_item(it)
+
+        self._run_batch("Read Receipts", items, step)
+
+    def save_to_perk(self) -> None:
+        items = [it for it in (self.checked_items() or self.target_items())
+                 if it.stage in (Stage.READ_BY_PERK, Stage.FIELDS_SAVED, Stage.PARTICIPANTS_SAVED)]
+        if not items:
+            self.status.showMessage("Press Read Receipts first, then save your changes.", 6000)
+            return
+        bad = [(it, validate(it, self.fo, self.cfg)) for it in items]
+        bad = [(it, e) for it, e in bad if e]
+        if bad:
+            QMessageBox.warning(self, "Fix these first", "\n".join(f"• {it.file_name}: {e[0]}" for it, e in bad[:15]))
+            return
+        self._run_batch("Save to Perk", items, lambda it: self.wf.save_to_perk(it, self.fo))
+
+    def submit(self) -> None:
+        items = [it for it in self.target_items() if it.stage == Stage.PARTICIPANTS_SAVED and not it.dirty]
+        if not items:
+            self.status.showMessage("Only fully saved expenses can be submitted.", 6000)
+            return
+        if QMessageBox.question(self, "Submit for approval",
+                                f"Submit {len(items)} expense(s) to your approver? This can't be undone here.") \
+                != QMessageBox.StandardButton.Yes:
+            return
+        def step(it):
+            self.wf.submit(it)
+            if self._moving():
+                err = projects.file_as_submitted(it)
+                if err:
+                    it.perk_warnings.append(err)
+            self.store.save_item(it)
+
+        self._run_batch("Submit", items, step)
+
+    # ------------------------------------------------------------------ other screens
+    def show_history(self) -> None:
+        rows = self.store.history()
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Upload history")
+        dlg.resize(820, 480)
+        t = QTableWidget(len(rows), 4)
+        t.setHorizontalHeaderLabels(["When", "Stage", "Perk expense", "Detail"])
+        import datetime as dt
+        for r, row in enumerate(rows):
+            vals = [dt.datetime.fromtimestamp(row["ts"]).strftime("%d %b %H:%M"), row["stage"],
+                    row["expense_id"] or "", row["detail"] or ""]
+            for c, v in enumerate(vals):
+                t.setItem(r, c, QTableWidgetItem(v))
+        t.horizontalHeader().setStretchLastSection(True)
+        QVBoxLayout(dlg).addWidget(t)
+        dlg.exec()
+
+    def diagnostics(self) -> None:
+        def done(u):
+            QMessageBox.information(self, "Connection diagnostics",
+                                    f"Connected to Perk as {self.me.name} <{self.me.email}>.\n"
+                                    f"Roles: {', '.join(map(str, (u or {}).get('roles', [])))}\n"
+                                    f"Dropdowns loaded from draft: {self.fo.loaded_from_expense if self.fo else 'none'}\n"
+                                    f"Logs (no passwords or tokens): {logs_dir()}")
+        worker.run(self.svc.current_user, on_done=done, on_failed=lambda e: QMessageBox.warning(
+            self, "Connection diagnostics", f"Perk connection failed: {e}\nLogs: {logs_dir()}"))
+
+    def sign_out(self) -> None:
+        if QMessageBox.question(self, "Sign out", "Sign out of Perk on this computer?") == QMessageBox.StandardButton.Yes:
+            self.store.save_items(self.items)
+            self.on_sign_out()
+
+    def closeEvent(self, e):  # noqa: N802
+        self.store.save_items(self.items)
+        super().closeEvent(e)
