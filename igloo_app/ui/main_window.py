@@ -6,11 +6,11 @@ import os
 from collections import defaultdict
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QColor, QStandardItem, QStandardItemModel
+from PySide6.QtCore import QRect, Qt
+from PySide6.QtGui import QAction, QColor, QFont, QFontMetrics, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
-    QMessageBox, QPushButton, QSizePolicy, QSplitter, QTableView, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QMessageBox, QPushButton, QSizePolicy, QSplitter, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableView, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from igloo_perk.config import logs_dir
@@ -41,7 +41,43 @@ STAGE_TEXT = {
     Stage.AMBIGUOUS: "Check in Perk",
     Stage.ERROR: "Error",
 }
-COLS = ["", "Receipt", "Merchant", "Date", "Amount", "Project", "Status"]
+COLS = ["", "Receipt", "Amount", "Project", "Status"]
+SUBTITLE = Qt.ItemDataRole.UserRole + 1
+
+
+class ReceiptCell(QStyledItemDelegate):
+    """Two lines in one cell: merchant on top, file name underneath in grey. Both elide to fit."""
+
+    def paint(self, painter, option, index):
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        title, sub = opt.text, index.data(SUBTITLE) or ""
+        if not title:
+            title, sub = sub, ""
+        opt.text = ""
+        opt.widget.style().drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+        r = option.rect.adjusted(10, 0, -8, 0)
+        painter.save()
+        f = QFont(opt.font)
+        fm = QFontMetrics(f)
+        if sub:
+            small = QFont(f)
+            small.setPointSizeF(f.pointSizeF() * 0.85)
+            sfm = QFontMetrics(small)
+            top = r.top() + (r.height() - fm.height() - sfm.height()) // 2
+            painter.setPen(QColor(theme.INK))
+            painter.setFont(f)
+            painter.drawText(QRect(r.left(), top, r.width(), fm.height()), Qt.AlignmentFlag.AlignLeft,
+                             fm.elidedText(title, Qt.TextElideMode.ElideRight, r.width()))
+            painter.setPen(QColor(theme.MUTED))
+            painter.setFont(small)
+            painter.drawText(QRect(r.left(), top + fm.height(), r.width(), sfm.height()), Qt.AlignmentFlag.AlignLeft,
+                             sfm.elidedText(sub, Qt.TextElideMode.ElideMiddle, r.width()))
+        else:
+            painter.setPen(QColor(theme.INK))
+            painter.drawText(r, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                             fm.elidedText(title, Qt.TextElideMode.ElideMiddle, r.width()))
+        painter.restore()
 
 
 def short_date(iso: str) -> str:
@@ -145,9 +181,21 @@ class MainWindow(QMainWindow):
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().hide()
         self.table.setShowGrid(False)
+        self.table.setWordWrap(False)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)   # long file names: "20250123…046.jpg"
+        self.table.setFocusPolicy(Qt.FocusPolicy.NoFocus)          # no dotted focus box on a cell
+        self.table.verticalHeader().setDefaultSectionSize(50)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         hh = self.table.horizontalHeader()
+        hh.setMinimumSectionSize(30)
+        hh.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        # Tick box fixed; Receipt and Merchant share the spare width; the short columns fit their text.
         hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        hh.resizeSection(0, 38)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.table.setItemDelegateForColumn(1, ReceiptCell(self.table))
+        self.table.setItemDelegateForColumn(2, ReceiptCell(self.table))   # amount, date underneath
         self.table.selectionModel().currentRowChanged.connect(lambda cur, _: self._select(cur.row()))
         self.model.itemChanged.connect(self._check_changed)
         ll.addWidget(self.table, 1)
@@ -164,7 +212,15 @@ class MainWindow(QMainWindow):
         split.addWidget(self._panel(left, "Receipts"))
         split.addWidget(self._panel(self.preview, "Preview"))
         split.addWidget(self._panel(self.form, "Expense details"))
-        split.setSizes([500, 460, 460])
+        # The receipt list keeps enough room to read; the preview gives way first on small screens.
+        left.setMinimumWidth(470)
+        self.form.setMinimumWidth(320)
+        self.preview.setMinimumWidth(220)
+        split.setChildrenCollapsible(False)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 2)
+        split.setStretchFactor(2, 2)
+        split.setSizes([560, 420, 440])
 
         # Bottom toolbar
         bar = QFrame(objectName="Toolbar")
@@ -229,7 +285,6 @@ class MainWindow(QMainWindow):
             chk = QStandardItem()
             chk.setCheckable(True)
             chk.setCheckState(Qt.CheckState.Checked if it.id in checked else Qt.CheckState.Unchecked)
-            amount = f"{it.total_amount:,.2f} {it.currency}" if it.total_amount else ""
             errs = validate(it, self.fo, self.cfg) if it.stage.in_perk else []
             status = STAGE_TEXT.get(it.stage, it.stage.value)
             if it.stage == Stage.READ_BY_PERK and not errs:
@@ -242,16 +297,34 @@ class MainWindow(QMainWindow):
                 theme.ERROR if it.stage in (Stage.ERROR, Stage.AMBIGUOUS) or it.last_error else (
                     theme.WARN if errs or it.perk_warnings else theme.MUTED))
             st.setForeground(QColor(colour))
-            row = [chk, QStandardItem(it.file_name), QStandardItem(it.merchant), QStandardItem(short_date(it.expense_date)),
-                   QStandardItem(amount), QStandardItem(self._project_name(it.project_id)), st]
+            row = [chk, self._receipt_cell(it), self._amount_cell(it),
+                   QStandardItem(self._project_name(it.project_id)), st]
             for c in row[1:]:
                 c.setEditable(False)
             row[0].setData(it.id, Qt.ItemDataRole.UserRole)
             self.model.appendRow(row)
         self._filling = False
+        # Project column only once a receipt has a project, so it doesn't eat space for nothing.
+        self.table.setColumnHidden(3, not any(it.project_id for it in self.items))
+        hh = self.table.horizontalHeader()   # long trip names elide rather than squeeze the receipt column
+        hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+        hh.resizeSection(3, min(max(self.table.sizeHintForColumn(3), 80), 140))
         if keep_row is not None and 0 <= keep_row < len(self.items):
             self.table.selectRow(keep_row)
         self._update_summary()
+
+    @staticmethod
+    def _receipt_cell(it: ExpenseItem) -> QStandardItem:
+        cell = QStandardItem(it.merchant or it.file_name)
+        cell.setData(it.file_name if it.merchant else "", SUBTITLE)
+        cell.setToolTip(f"{it.merchant}\n{it.path}" if it.merchant else it.path)
+        return cell
+
+    @staticmethod
+    def _amount_cell(it: ExpenseItem) -> QStandardItem:
+        cell = QStandardItem(f"{it.total_amount:,.2f} {it.currency}" if it.total_amount else "")
+        cell.setData(short_date(it.expense_date), SUBTITLE)
+        return cell
 
     def _project_name(self, pid: str) -> str:
         return next((p.name for p in self.projects if p.id == pid), "") if pid else ""
@@ -281,9 +354,12 @@ class MainWindow(QMainWindow):
     def _item_edited(self, it: ExpenseItem) -> None:
         self.store.save_item(it)
         r = self.items.index(it)
-        for col, val in ((2, it.merchant), (3, short_date(it.expense_date)),
-                         (4, f"{it.total_amount:,.2f} {it.currency}" if it.total_amount else "")):
-            self.model.item(r, col).setText(val)
+        cell = self._receipt_cell(it)
+        self.model.item(r, 1).setText(cell.text())
+        self.model.item(r, 1).setData(cell.data(SUBTITLE), SUBTITLE)
+        cell = self._amount_cell(it)
+        self.model.item(r, 2).setText(cell.text())
+        self.model.item(r, 2).setData(cell.data(SUBTITLE), SUBTITLE)
         self._update_summary()
 
     def _update_summary(self) -> None:

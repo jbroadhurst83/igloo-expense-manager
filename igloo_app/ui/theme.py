@@ -57,7 +57,10 @@ QLineEdit, QComboBox, QDateEdit, QDoubleSpinBox, QPlainTextEdit {{
 QLineEdit:focus, QComboBox:focus, QDateEdit:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus {{ border-color: {BLUE}; }}
 QTableView {{ background: white; border: none; gridline-color: transparent; selection-background-color: {BLUE_TINT};
     selection-color: {INK}; alternate-background-color: #fafafa; }}
-QHeaderView::section {{ background: white; border: none; border-bottom: 2px solid {NAVY}; padding: 6px; color: {NAVY}; font-weight: 700; }}
+QHeaderView::section {{ background: white; border: none; border-bottom: 2px solid {NAVY}; padding: 6px 10px; color: {NAVY}; font-weight: 700; }}
+QTableView {{ outline: 0; }}
+QTableView::item {{ padding: 0 10px; border: none; }}
+QTableView::indicator {{ margin-left: 10px; }}
 QStatusBar, QFrame#Toolbar {{ background: white; border-top: 1px solid {LINE}; }}
 QListWidget#Chips {{ border: none; background: transparent; }}
 QSplitter::handle {{ background: {BG}; width: 8px; }}

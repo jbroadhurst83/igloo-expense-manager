@@ -31,7 +31,8 @@ class ReceiptPreview(QWidget):
         self.btn_prev = QPushButton("‹")
         self.page_label = QLabel("")
         self.btn_next = QPushButton("›")
-        self.btn_open = QPushButton("Open original")
+        self.btn_open = QPushButton("Open")
+        self.btn_open.setToolTip("Open the original file")
         for b in (self.btn_out, self.btn_in, self.btn_fit, self.btn_rot):
             bar.addWidget(b)
         bar.addStretch(1)
@@ -95,7 +96,7 @@ class ReceiptPreview(QWidget):
         img = self._base_image()
         if img is None:
             self.image.setPixmap(QPixmap())
-            self.image.setText("Preview not available for this file. Use ‘Open original’."
+            self.image.setText("Preview not available for this file. Use ‘Open’ to view it."
                                if self.path else "Select a receipt to preview it")
             return
         # Receipts are portrait: stand a landscape picture up, then apply the user's own Rotate clicks.

@@ -136,7 +136,7 @@ def test_projects_assign_and_file_receipts(app, tmp_path):
     w.reload_projects()
     assert it.project_id and Path(it.path).parent == rec / "IGV-1127 Monash"
     assert it.comment.startswith("IGV-1127 Monash")
-    assert w.model.item(0, 5).text() == "IGV-1127 Monash"
+    assert w.model.item(0, 3).text() == "IGV-1127 Monash"
     d = ProjectsDialog(w.cfg, w.fo, store, w)
     assert d.list.count() == 1
     d.close()
