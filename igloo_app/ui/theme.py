@@ -130,12 +130,36 @@ QScrollBar::handle:pressed {{ background: {BLUE}; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; border: none; background: none; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
 QAbstractScrollArea::corner {{ background: transparent; }}
+QWidget#FormBody {{ background: white; }}
+QWidget#FormBody QLabel {{ background: transparent; }}
+QLabel#PreviewCanvas {{ background: #eef0f2; border-radius: 6px; color: {MUTED}; }}
 """
 
 
 def apply(app) -> None:
     """Fusion base style so every control takes the brand styling instead of native Windows chrome."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QColor, QPalette
     app.setStyle("Fusion")
+    # Windows dark mode would otherwise hand Fusion a dark palette: panels and scroll areas
+    # turned black behind our light controls. The app is always light, like igloovision.com.
+    hints = app.styleHints()
+    if hasattr(hints, "setColorScheme"):   # Qt 6.8+
+        hints.setColorScheme(Qt.ColorScheme.Light)
+    pal = QPalette()
+    for role, colour in (
+        (QPalette.ColorRole.Window, BG), (QPalette.ColorRole.WindowText, INK),
+        (QPalette.ColorRole.Base, "white"), (QPalette.ColorRole.AlternateBase, "#fafafa"),
+        (QPalette.ColorRole.Text, INK), (QPalette.ColorRole.Button, "white"),
+        (QPalette.ColorRole.ButtonText, INK), (QPalette.ColorRole.ToolTipBase, "white"),
+        (QPalette.ColorRole.ToolTipText, INK), (QPalette.ColorRole.Highlight, BLUE_TINT),
+        (QPalette.ColorRole.HighlightedText, INK), (QPalette.ColorRole.PlaceholderText, MUTED),
+        (QPalette.ColorRole.Link, BLUE),
+    ):
+        pal.setColor(role, QColor(colour))
+    for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText):
+        pal.setColor(QPalette.ColorGroup.Disabled, role, QColor("#a0a8ae"))
+    app.setPalette(pal)
     app.setStyleSheet(QSS)
 
 

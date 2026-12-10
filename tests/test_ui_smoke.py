@@ -141,3 +141,32 @@ def test_projects_assign_and_file_receipts(app, tmp_path):
     assert d.list.count() == 1
     d.close()
     w.close()
+
+
+def test_light_theme_survives_windows_dark_mode_and_wheel_scrolls_form(app):
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QPalette, QWheelEvent
+    from igloo_app.ui import theme
+    from pathlib import Path
+    from igloo_app.ui.form import ExpenseForm
+    dark = QPalette()
+    dark.setColor(QPalette.ColorRole.Window, QColor("#1e1e1e"))
+    app.setPalette(dark)
+    theme.apply(app)
+    assert app.palette().color(QPalette.ColorRole.Window).lightness() > 200
+    f = ExpenseForm(company.load(Path("/nonexistent")), lambda: None)
+    f.setEnabled(True)
+    f.resize(400, 300)
+    f.show()
+    app.processEvents()
+    sb = f.verticalScrollBar()
+    assert sb.maximum() > 0
+    cb = f.category
+    cb.addItems(["a", "b", "c"])
+    cb.setCurrentIndex(0)
+    pos = QPointF(5, 5)
+    ev = QWheelEvent(pos, cb.mapToGlobal(pos), QPoint(0, 0), QPoint(0, -120), Qt.MouseButton.NoButton,
+                     Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+    app.sendEvent(cb, ev)
+    assert cb.currentIndex() == 0 and sb.value() > 0   # page scrolled, dropdown untouched
+    f.close()

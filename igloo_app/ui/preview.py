@@ -41,11 +41,11 @@ class ReceiptPreview(QWidget):
         bar.addWidget(self.btn_open)
 
         self.image = QLabel("Select a receipt to preview it", alignment=Qt.AlignmentFlag.AlignCenter)
-        self.image.setObjectName("Subtitle")
+        self.image.setObjectName("PreviewCanvas")
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setWidget(self.image)
-        self.scroll.setStyleSheet("QScrollArea { border: none; background: white; }")
+        self.scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 12, 12, 12)

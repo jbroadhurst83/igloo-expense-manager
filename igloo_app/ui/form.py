@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import QDate, Qt, QUrl, Signal
+from PySide6.QtCore import QCoreApplication, QDate, QEvent, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QFrame,
     QSizePolicy,
-    QComboBox, QCompleter, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+    QAbstractSpinBox, QComboBox, QCompleter, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
@@ -52,7 +52,6 @@ class ParticipantsEditor(QWidget):
         self._store = store_getter
         self.people: list[Participant] = []
         self.list = QListWidget(objectName="Chips")
-        self.list.setMaximumHeight(110)
         self.list.setSizeAdjustPolicy(QListWidget.SizeAdjustPolicy.AdjustToContents)
         self.list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         self.input = QLineEdit(placeholderText="Add by name or email…")
@@ -66,6 +65,7 @@ class ParticipantsEditor(QWidget):
         lay.addWidget(self.list)
         self.hint = QLabel("", objectName="Help")
         self.hint.setWordWrap(True)
+        self.hint.hide()
         lay.addWidget(self.hint)
         self.add_btn.clicked.connect(self._add)
         self.input.returnPressed.connect(self._add)
@@ -93,6 +93,7 @@ class ParticipantsEditor(QWidget):
             if len(known) == 1:
                 email, name = known[0].email, known[0].name
             else:
+                self.hint.show()
                 self.hint.setText("Enter the colleague's Perk email address (or pick a remembered colleague).")
                 return
         if any(p.email.lower() == email.lower() for p in self.people):
@@ -103,6 +104,7 @@ class ParticipantsEditor(QWidget):
             self._store().remember_colleague(self.people[-1])
         self.input.clear()
         self.hint.setText("")
+        self.hint.hide()
         self._render()
         self.changed.emit()
 
@@ -124,6 +126,10 @@ class ParticipantsEditor(QWidget):
             it = QListWidgetItem(self.list)
             it.setSizeHint(w.sizeHint())
             self.list.setItemWidget(it, w)
+        # Only as tall as its rows (up to four), so there's no empty gap under the people.
+        rows = sum(self.list.sizeHintForRow(i) for i in range(min(self.list.count(), 4)))
+        self.list.setFixedHeight(rows + 4 if rows else 0)
+        self.list.setVisible(bool(self.people))
 
     def _remove(self, email: str) -> None:
         self.people = [p for p in self.people if p.email != email]
@@ -144,7 +150,9 @@ class ExpenseForm(QScrollArea):
         self.locked = False   # True while Perk calls run: no edits, even after selecting another row
         self.setWidgetResizable(True)
         self.setStyleSheet("QScrollArea { border: none; background: white; }")
-        body = QWidget()
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        body = QWidget(objectName="FormBody")
         self.setWidget(body)
         outer = QVBoxLayout(body)
         outer.setContentsMargins(16, 16, 16, 16)
@@ -232,7 +240,19 @@ class ExpenseForm(QScrollArea):
         self.cost.currentIndexChanged.connect(self._edited)
         self.comment.textChanged.connect(self._edited)
         self.participants.changed.connect(self._edited)
+        # The mouse wheel scrolls the panel. It only changes a dropdown or amount once you've
+        # clicked into it, so scrolling past "Category" can't silently change it.
+        for w in body.findChildren(QComboBox) + body.findChildren(QAbstractSpinBox):
+            w.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            w.installEventFilter(self)
         self.setEnabled(False)
+
+    def eventFilter(self, obj, e):  # noqa: N802
+        if (e.type() == QEvent.Type.Wheel and isinstance(obj, (QComboBox, QAbstractSpinBox))
+                and not obj.hasFocus()):
+            QCoreApplication.sendEvent(self.verticalScrollBar(), e)
+            return True
+        return super().eventFilter(obj, e)
 
     def set_projects(self, projects: list) -> None:
         self.projects = projects
