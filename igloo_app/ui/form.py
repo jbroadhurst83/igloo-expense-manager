@@ -153,6 +153,7 @@ class ExpenseForm(QScrollArea):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         body = QWidget(objectName="FormBody")
+        self.body = body   # disabled (and greyed) when there's nothing to edit; the panel still scrolls
         self.setWidget(body)
         outer = QVBoxLayout(body)
         outer.setContentsMargins(16, 16, 16, 16)
@@ -245,7 +246,7 @@ class ExpenseForm(QScrollArea):
         for w in body.findChildren(QComboBox) + body.findChildren(QAbstractSpinBox):
             w.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             w.installEventFilter(self)
-        self.setEnabled(False)
+        self.body.setEnabled(False)
 
     def eventFilter(self, obj, e):  # noqa: N802
         if (e.type() == QEvent.Type.Wheel and isinstance(obj, (QComboBox, QAbstractSpinBox))
@@ -283,10 +284,10 @@ class ExpenseForm(QScrollArea):
     def load(self, item: ExpenseItem | None) -> None:
         self._loading = True
         self.item = item
-        self.setEnabled(item is not None and not self.locked and item.stage != Stage.SUBMITTED)
+        self.body.setEnabled(item is not None and not self.locked and item.stage != Stage.SUBMITTED)
         fo = self.fo or FormOptions()
         if item is None:
-            self.header.setText("No receipt selected")
+            self.header.setText("No receipt selected · pick one from the list to edit it")
             self._loading = False
             return
         self.header.setText(item.file_name)

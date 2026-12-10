@@ -155,12 +155,13 @@ def test_light_theme_survives_windows_dark_mode_and_wheel_scrolls_form(app):
     theme.apply(app)
     assert app.palette().color(QPalette.ColorRole.Window).lightness() > 200
     f = ExpenseForm(company.load(Path("/nonexistent")), lambda: None)
-    f.setEnabled(True)
     f.resize(400, 300)
     f.show()
     app.processEvents()
     sb = f.verticalScrollBar()
     assert sb.maximum() > 0
+    assert not f.body.isEnabled() and f.isEnabled() and sb.isEnabled()   # greyed, but still scrolls
+    f.body.setEnabled(True)
     cb = f.category
     cb.addItems(["a", "b", "c"])
     cb.setCurrentIndex(0)

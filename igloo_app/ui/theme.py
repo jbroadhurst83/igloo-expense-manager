@@ -134,6 +134,11 @@ QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; border: none;
 QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
 QAbstractScrollArea::corner {{ background: transparent; }}
 QWidget#FormBody {{ background: white; }}
+QWidget#FormBody:disabled {{ background: #eef0f2; }}
+QWidget#FormBody:disabled QLabel {{ color: #9aa3ab; }}
+QWidget#FormBody QLineEdit:disabled, QWidget#FormBody QComboBox:disabled, QWidget#FormBody QPlainTextEdit:disabled,
+QWidget#FormBody QDoubleSpinBox:disabled, QWidget#FormBody QPushButton:disabled {{
+    background: #f6f7f8; color: #a0a8ae; border-color: #dde1e5; }}
 QWidget#FormBody QLabel {{ background: transparent; }}
 QLabel#PreviewCanvas {{ background: #eef0f2; border-radius: 6px; color: {MUTED}; }}
 """
