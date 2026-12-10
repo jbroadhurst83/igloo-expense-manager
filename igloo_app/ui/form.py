@@ -8,7 +8,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QFrame,
     QSizePolicy,
-    QComboBox, QCompleter, QDateEdit, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+    QComboBox, QCompleter, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
@@ -17,6 +17,7 @@ from ..models import ExpenseItem, FormOptions, Option, Participant, Stage
 from ..store import Store
 from ..validation import validate
 from . import theme
+from .datepicker import DateField
 
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -158,9 +159,8 @@ class ExpenseForm(QScrollArea):
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
         self.merchant = QLineEdit()
-        self.date = QDateEdit(calendarPopup=True)
+        self.date = DateField()
         self.date.setDisplayFormat("d MMM yyyy")
-        theme.style_calendar(self.date.calendarWidget())
         self.amount = QDoubleSpinBox(decimals=2, maximum=1_000_000)
         self.currency = searchable(QComboBox())
         self.tax = QLabel("—", objectName="Help")

@@ -5,7 +5,7 @@ import datetime as dt
 
 from PySide6.QtCore import QDate, QSize, Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDateEdit, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
@@ -14,6 +14,7 @@ from ..models import FormOptions
 from ..projects import Project, guess_perk_project, problems
 from ..store import Store
 from . import theme
+from .datepicker import DateField
 from .form import fill_combo, searchable
 
 MOVE_KEY = "move_to_project_folders"
@@ -55,11 +56,11 @@ class ProjectsDialog(QDialog):
 
         # right: editor
         self.name = QLineEdit(placeholderText="e.g. IGV-1127 Monash")
-        self.start = QDateEdit(calendarPopup=True)
-        self.end = QDateEdit(calendarPopup=True)
+        self.start = DateField()
+        self.end = DateField()
         for d in (self.start, self.end):
             d.setDisplayFormat("d MMM yyyy")
-            theme.style_calendar(d.calendarWidget())
+        self.start.range_partner, self.end.range_partner = self.end, self.start   # show the trip span
         self.perk = searchable(QComboBox())
         self.comment = QLineEdit(placeholderText="Defaults to the project name")
         self.err = QLabel("", objectName="Error")

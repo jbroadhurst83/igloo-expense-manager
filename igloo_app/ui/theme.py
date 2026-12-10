@@ -91,18 +91,19 @@ QDoubleSpinBox::up-arrow {{ image: url({A}/chevron-up.svg); width: 10px; height:
 QDoubleSpinBox::down-arrow {{ image: url({A}/chevron-down.svg); width: 10px; height: 10px; }}
 QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {{ background: {BLUE_TINT}; border-radius: 4px; }}
 
-/* Calendar popup */
-QCalendarWidget QWidget#qt_calendar_navigationbar {{ background: {NAVY}; }}
-QCalendarWidget QToolButton {{ color: white; background: transparent; border: none; padding: 4px 8px; font-weight: 600; }}
-QCalendarWidget QToolButton:hover {{ background: {NAVY_2}; border-radius: 4px; }}
-QCalendarWidget QAbstractItemView {{ selection-background-color: {BLUE}; selection-color: white; outline: 0; }}
-
-QCalendarWidget QToolButton#qt_calendar_prevmonth {{ qproperty-icon: url({A}/chevron-left-white.svg); }}
-QCalendarWidget QToolButton#qt_calendar_nextmonth {{ qproperty-icon: url({A}/chevron-right-white.svg); }}
-QCalendarWidget QToolButton::menu-indicator {{ image: none; }}
-QCalendarWidget QSpinBox {{ background: {NAVY_2}; color: white; border: none; selection-background-color: {BLUE}; }}
-QCalendarWidget QAbstractItemView:enabled {{ color: {INK}; background: white; }}
-QCalendarWidget QAbstractItemView:disabled {{ color: #b5bcc4; }}
+/* Date field + custom calendar card (ui/datepicker.py) */
+QPushButton#DateField {{ text-align: left; background: white; border: 1px solid {LINE}; border-radius: 6px;
+    padding: 5px 10px; font-weight: 400; }}
+QPushButton#DateField:hover {{ border-color: {BLUE_LIGHT}; color: {INK}; }}
+QPushButton#DateField:focus {{ border-color: {BLUE}; }}
+QPushButton#DateField:disabled {{ color: #a0a8ae; background: #f0f1f2; }}
+QFrame#CalendarCard {{ background: white; border: 1px solid {LINE}; border-radius: 14px; }}
+QLabel#CalendarTitle {{ font-size: 11pt; font-weight: 700; color: {NAVY}; background: transparent; }}
+QPushButton#CalendarNav {{ border: none; border-radius: 15px; background: transparent; padding: 0; min-height: 0; }}
+QPushButton#CalendarNav:hover {{ background: {BLUE_TINT}; }}
+QPushButton#CalendarToday {{ border: none; background: transparent; color: {BLUE}; font-weight: 600;
+    padding: 2px 4px; min-height: 0; }}
+QPushButton#CalendarToday:hover {{ text-decoration: underline; color: {BLUE_DARK}; }}
 
 /* Lists (projects, presets) */
 QListWidget#CardList {{ background: transparent; border: none; outline: 0; }}
@@ -137,24 +138,6 @@ def apply(app) -> None:
     app.setStyle("Fusion")
     app.setStyleSheet(QSS)
 
-
-def style_calendar(cal) -> None:
-    """Weekends in muted grey rather than Qt's default red; today in bold blue."""
-    from PySide6.QtCore import QDate, Qt
-    from PySide6.QtGui import QColor, QTextCharFormat
-    wk = QTextCharFormat()
-    wk.setForeground(QColor(MUTED))
-    for d in (Qt.DayOfWeek.Saturday, Qt.DayOfWeek.Sunday):
-        cal.setWeekdayTextFormat(d, wk)
-    hdr = QTextCharFormat()
-    hdr.setForeground(QColor(MUTED))
-    hdr.setFontWeight(600)
-    cal.setHeaderTextFormat(hdr)
-    today = QTextCharFormat()
-    today.setForeground(QColor(BLUE))
-    today.setFontWeight(700)
-    cal.setDateTextFormat(QDate.currentDate(), today)
-    cal.setVerticalHeaderFormat(cal.VerticalHeaderFormat.NoVerticalHeader)
 
 
 def logo_pixmap(height: int):
