@@ -83,7 +83,8 @@ class _MonthGrid(QWidget):
                     band.setRight(r.center().x())
                 if self.range[0] != self.range[1]:
                     p.fillRect(band, QColor(theme.BLUE_TINT))
-            sel = d == self.selected
+            # Both ends of a trip get the solid circle; the date being edited is the selected one.
+            sel = d == self.selected or bool(self.range and d in self.range)
             if sel:
                 p.setBrush(QColor(theme.BLUE))
                 p.setPen(Qt.PenStyle.NoPen)
