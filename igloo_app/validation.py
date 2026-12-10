@@ -60,6 +60,9 @@ def validate(item: ExpenseItem, fo: FormOptions | None, cfg: CompanyConfig) -> l
         val = item.tags.get(tf.dimension, "")
         if tf.required and not val:
             errs.append(f"{tf.label} is required.")
+        if not val and item.saved_tags.get(tf.dimension):
+            errs.append(f"{tf.label} is already set in Perk and can't be cleared from here. "
+                        "Choose another option, or clear it in Perk.")
         if val and fo and fo.tags.get(tf.dimension) and not fo.name_of("tag", val, tf.dimension):
             errs.append(f"{tf.label}: the selected option is no longer available in Perk.")
     if cfg.require_comment and not item.comment.strip():

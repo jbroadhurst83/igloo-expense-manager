@@ -121,13 +121,13 @@ class MainWindow(QMainWindow):
         ll = QVBoxLayout(left)
         ll.setContentsMargins(8, 0, 8, 8)
         btns = QHBoxLayout()
-        b_imp = QPushButton("Import receipts", objectName="Primary")
-        b_imp.clicked.connect(self.import_files)
-        b_dir = QPushButton("Folder…")
-        b_dir.clicked.connect(self.import_folder)
-        b_rm = QPushButton("Remove")
-        b_rm.clicked.connect(self.remove_selected)
-        for b in (b_imp, b_dir, b_rm):
+        self.b_imp = QPushButton("Import receipts", objectName="Primary")
+        self.b_imp.clicked.connect(self.import_files)
+        self.b_dir = QPushButton("Folder…")
+        self.b_dir.clicked.connect(self.import_folder)
+        self.b_rm = QPushButton("Remove")
+        self.b_rm.clicked.connect(self.remove_selected)
+        for b in (self.b_imp, self.b_dir, self.b_rm):
             btns.addWidget(b)
         ll.addLayout(btns)
         self.model = QStandardItemModel(0, len(COLS))
@@ -393,8 +393,11 @@ class MainWindow(QMainWindow):
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
         self.busy = busy
-        for b in (self.b_read, self.b_save, self.b_submit, self.b_bulk):
-            b.setEnabled(not busy)
+        # Nothing may change the receipts while Perk calls are running.
+        for w in (self.b_read, self.b_save, self.b_submit, self.b_bulk, self.b_preset, self.b_imp, self.b_dir,
+                  self.b_rm, self.form, self.menuBar()):
+            w.setEnabled(not busy)
+        self.setAcceptDrops(not busy)
         if text:
             self.status.showMessage(text)
 
@@ -422,7 +425,7 @@ class MainWindow(QMainWindow):
             self._set_busy(False)
             ok = sum(1 for _, err in res if not err)
             self._refresh_table(self.table.currentIndex().row())
-            self.form.load(self.form.item)
+            self.form.set_options(self.fo)   # first upload may have just loaded the dropdowns
             fails = [f"• {it.file_name}: {err}" for it, err in res if err]
             msg = f"{label}: {ok} of {len(res)} succeeded."
             if fails:
@@ -434,7 +437,21 @@ class MainWindow(QMainWindow):
         worker.run(job, on_done=done, on_failed=lambda e: (self._set_busy(False), QMessageBox.critical(self, label, str(e))))
 
     def send_to_perk(self) -> None:
-        items = [it for it in (self.checked_items() or self.items)
+        pool = self.checked_items() or self.items
+        unknown = [it for it in pool if it.stage == Stage.AMBIGUOUS]
+        if unknown and self.checked_items():
+            names = "\n".join("• " + it.file_name for it in unknown[:10])
+            if QMessageBox.question(
+                    self, "Check Perk first",
+                    f"The connection dropped while creating these, so Perk may already have a draft:\n{names}\n\n"
+                    "Have you checked Perk and confirmed there's no draft for them? Choose Yes only then; "
+                    "they'll be sent again.") == QMessageBox.StandardButton.Yes:
+                for it in unknown:
+                    self.wf.allow_retry(it)
+        for it in pool:
+            if it.stage == Stage.ERROR:
+                self.wf.allow_retry(it)   # Perk refused it outright, so nothing was created
+        items = [it for it in pool
                  if it.stage in (Stage.IMPORTED, Stage.UPLOAD_REQUESTED, Stage.RECEIPT_UPLOADED)]
         if not items:
             self.status.showMessage("Nothing to send: tick receipts that haven't been sent yet.", 6000)

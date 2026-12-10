@@ -61,9 +61,25 @@ class Workflow:
             self._pull_ocr(item, fo, ocr_timeout)
         return item
 
+    def allow_retry(self, item: ExpenseItem) -> None:
+        """Make a failed or unknown upload sendable again. For AMBIGUOUS the user must
+        first have checked Perk (the UI asks) that no draft was created for it."""
+        if item.stage not in (Stage.ERROR, Stage.AMBIGUOUS):
+            return
+        if item.perk_expense_id:   # a draft exists: carry on with that same draft
+            self.store.record(item, Stage.UPLOAD_REQUESTED, "retry: re-use existing draft")
+        else:
+            self.store.record(item, Stage.IMPORTED, "retry after user check")
+        item.last_error = ""
+        self.store.save_item(item)
+
     def _request_upload(self, item: ExpenseItem, attach_to: str = "") -> dict:
         ct = RECEIPT_TYPES[os.path.splitext(item.path)[1].lower()]
         size = os.path.getsize(item.path)
+        if not attach_to:
+            # Write-ahead: if the app dies before Perk answers, the receipt restarts as
+            # "check in Perk" rather than "not sent", so it can never be sent twice blindly.
+            self.store.record(item, Stage.AMBIGUOUS, "creating draft: request in flight")
         try:
             resp = self.svc.request_receipt_upload(item.file_name, ct, size, expense_id=attach_to)
         except PerkToolError as e:
@@ -97,6 +113,7 @@ class Workflow:
         try:
             self.svc.put_signed(resp["signedUrl"], resp.get("requiredHeaders") or {}, data)
         except (PerkToolError, httpx.HTTPError) as e:
+            item.__dict__.pop("_signed", None)   # links expire after 10 min: a retry asks for a fresh one
             item.last_error = f"{e} The draft exists in Perk; retrying re-uses it."
             self.store.record(item, Stage.UPLOAD_REQUESTED, f"put failed: {e}")
             raise PerkToolError(item.last_error) from e
@@ -186,8 +203,17 @@ class Workflow:
         errs = validate(item, fo, self.cfg)
         if errs:
             raise PerkToolError(errs[0])
-        self.svc.update_expense(item.perk_expense_id, self.build_patch(item))   # idempotent PATCH
+        patch = self.build_patch(item)
+        people = [p.email.lower() for p in item.participants]
+        self.svc.update_expense(item.perk_expense_id, patch)   # idempotent PATCH
         self.store.learn_category(item.merchant, item.category_id)
+        item.saved_tags = dict(patch.get("tags") or {})
+        # Edits made while the request was running were not in this PATCH: keep them unsaved.
+        if self.build_patch(item) != patch or [p.email.lower() for p in item.participants] != people:
+            self.store.record(item, Stage.FIELDS_SAVED, "update_expense ok; newer local edits pending")
+            item.last_error = "You changed this while it was saving. Save to Perk again."
+            self.store.save_item(item)
+            return item
         item.dirty = False
         self.store.record(item, Stage.FIELDS_SAVED, "update_expense ok")
         self.save_participants(item)
@@ -197,21 +223,43 @@ class Workflow:
         me = (self.me.email.lower() if self.me else "")
         return [p for p in item.participants if p.email.lower() != me]
 
+    def _remote_participants(self, item: ExpenseItem) -> set[str]:
+        exp = self.svc.get_expense(item.perk_expense_id) or {}
+        return {str(p.get("email", "")).lower() for p in exp.get("participants") or [] if p.get("email")}
+
+    def _unwanted(self, item: ExpenseItem, remote: set[str]) -> list[str]:
+        me = self.me.email.lower() if self.me else ""
+        want = {p.email.lower() for p in item.participants}
+        return sorted(e for e in remote if e != me and e not in want)
+
     def save_participants(self, item: ExpenseItem) -> None:
         extra = self.extra_participants(item)
-        if not extra:
+        remote = self._remote_participants(item)
+        unwanted = self._unwanted(item, remote)
+        if not extra and not unwanted:
             self.store.record(item, Stage.PARTICIPANTS_SAVED, "only submitter")
+            return
+        if not extra:
+            item.last_error = ("Still on the expense in Perk: " + ", ".join(unwanted) +
+                               ". Remove them in Perk (Open in Perk), then save again.")
+            self.store.save_item(item)
             return
         if not self.participants_writer:
             item.last_error = "Participants need the Perk web step, which is turned off in Settings."
             self.store.save_item(item)
             return
         self.participants_writer(item.expense_url, [p.email for p in extra])
-        exp = self.svc.get_expense(item.perk_expense_id) or {}
-        have = {str(p.get("email", "")).lower() for p in exp.get("participants") or []}
+        have = self._remote_participants(item)
         missing = [p.email for p in extra if p.email.lower() not in have]
-        if missing:
-            item.last_error = "Not added in Perk yet: " + ", ".join(missing)
+        unwanted = self._unwanted(item, have)
+        if missing or unwanted:
+            parts = []
+            if missing:
+                parts.append("Not added in Perk yet: " + ", ".join(missing) + ".")
+            if unwanted:
+                parts.append("Still on the expense in Perk: " + ", ".join(unwanted) +
+                             ". Remove them in Perk (Open in Perk), then save again.")
+            item.last_error = " ".join(parts)
             self.store.save_item(item)
             return
         for p in extra:

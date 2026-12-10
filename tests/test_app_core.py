@@ -82,7 +82,7 @@ def test_read_with_perk_happy_path(env):
     assert item.tags[CARD_DIM] == "ccard"            # default matched by NAME from live options
     assert item.category_id == "ProjectLunch"         # keyword suggestion (cafe/quickshots -> lunch)
     assert "duplicate" in item.perk_warnings[0]
-    assert [s["stage"] for s in store.history()][::-1] == ["upload_requested", "receipt_uploaded", "read_by_perk"]
+    assert [s["stage"] for s in store.history()][::-1] == ["ambiguous", "upload_requested", "receipt_uploaded", "read_by_perk"]
 
 
 def test_same_file_never_uploaded_twice(env):
@@ -194,3 +194,74 @@ def test_merchant_key_and_category_suggestions():
     assert categorise.suggest("Uber Trip", fo) in ("InternalTaxi", "ProjectTaxi")
     assert categorise.suggest("Uber Trip", fo, current="ProjectLunch") == "ProjectTaxi"
     assert categorise.suggest("Unknown Ltd", fo) is None
+
+
+def test_crash_mid_request_restarts_as_check_in_perk(env):
+    wf, svc, store, fo, item = env
+
+    def die(*a, **k):
+        raise KeyboardInterrupt   # app killed while Perk is answering
+    svc.request_receipt_upload = die
+    with pytest.raises(KeyboardInterrupt):
+        wf.read_with_perk(item, fo)
+    back = store.load_items()[0]
+    assert back.stage == Stage.AMBIGUOUS
+    with pytest.raises(PerkToolError, match="Check it in Perk"):
+        wf.read_with_perk(back, fo)
+
+
+def test_explicit_error_can_be_retried(env):
+    wf, svc, store, fo, item = env
+    svc.fail_request = PerkToolError("Perk is busy")
+    with pytest.raises(PerkToolError):
+        wf.read_with_perk(item, fo)
+    assert item.stage == Stage.ERROR
+    svc.fail_request = None
+    wf.allow_retry(item)
+    wf.read_with_perk(item, fo)
+    assert item.stage == Stage.READ_BY_PERK and item.last_error == ""
+
+
+def test_failed_put_retry_asks_for_fresh_link(env):
+    wf, svc, store, fo, item = env
+    svc.fail_put = True
+    with pytest.raises(PerkToolError):
+        wf.read_with_perk(item, fo)
+    assert not hasattr(item, "_signed")
+    svc.fail_put = False
+    wf.read_with_perk(item, fo)
+    assert ("request", "E1") in svc.calls and svc.n == 1   # same draft, new link
+
+
+def test_edit_during_save_stays_dirty(env):
+    wf, svc, store, fo, item = env
+    wf.read_with_perk(item, fo)
+    item.comment = "first"
+    real = svc.update_expense
+
+    def slow_update(eid, patch):
+        item.comment = "changed while saving"
+        return real(eid, patch)
+    svc.update_expense = slow_update
+    wf.save_to_perk(item, fo)
+    assert item.dirty and item.stage == Stage.FIELDS_SAVED
+
+
+def test_removed_participant_still_in_perk_blocks_saved(env):
+    wf, svc, store, fo, item = env
+    wf.read_with_perk(item, fo)
+    item.comment = "x"
+    item.participants = [Participant(email="me@x.com")]
+    svc.expenses["E1"]["participants"] = [{"email": "me@x.com"}, {"email": "old@x.com"}]
+    wf.save_to_perk(item, fo)
+    assert item.stage == Stage.FIELDS_SAVED and "old@x.com" in item.last_error
+
+
+def test_clearing_a_saved_tag_is_flagged(env):
+    wf, svc, store, fo, item = env
+    wf.read_with_perk(item, fo)
+    item.comment = "x"
+    wf.save_to_perk(item, fo)
+    assert item.saved_tags == {CARD_DIM: "ccard"}
+    item.tags.clear()
+    assert any("can't be cleared" in e for e in validate(item, fo, DEFAULT))

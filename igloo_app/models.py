@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from enum import Enum
 from pathlib import Path
 from typing import Any, Optional
@@ -59,6 +59,7 @@ class ExpenseItem:
     last_error: str = ""
     dirty: bool = True           # local edits not yet saved to Perk
     rotation: int = 0
+    saved_tags: dict[str, str] = field(default_factory=dict)   # tags last confirmed saved in Perk
 
     @property
     def read_by_perk(self) -> bool:
@@ -79,7 +80,8 @@ class ExpenseItem:
         d = dict(d)
         d["stage"] = Stage(d.get("stage", "imported"))
         d["participants"] = [Participant(**p) for p in d.get("participants", [])]
-        return cls(**d)
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in d.items() if k in known})
 
 
 @dataclass
