@@ -20,25 +20,32 @@ def file_problems(path: str) -> list[str]:
     return []
 
 
-def validate(item: ExpenseItem, fo: FormOptions | None, cfg: CompanyConfig) -> list[str]:
-    """Problems that block saving to Perk. Empty list means ready."""
+def receipt_problems(item: ExpenseItem, fo: FormOptions | None) -> list[str]:
     errs: list[str] = []
-    if not item.perk_expense_id:
-        errs += file_problems(item.path)
     if not item.merchant.strip():
-        errs.append("Description (merchant) is required.")
+        errs.append("Perk couldn't read the merchant. Please add it.")
     try:
         d = dt.date.fromisoformat(item.expense_date)
         if d > dt.date.today() + dt.timedelta(days=1):
             errs.append("Date is in the future.")
     except ValueError:
-        errs.append("Date is missing or invalid.")
+        errs.append("Perk couldn't read the date. Please add it.")
     if item.total_amount is None or item.total_amount <= 0:
-        errs.append("Total amount must be greater than zero.")
+        errs.append("Perk couldn't read the amount. Please add it.")
     if not item.currency:
         errs.append("Currency is required.")
     elif fo and fo.currencies and item.currency not in fo.currencies:
         errs.append(f"Currency {item.currency} isn't enabled in Perk.")
+    return errs
+
+
+def validate(item: ExpenseItem, fo: FormOptions | None, cfg: CompanyConfig) -> list[str]:
+    """Problems that block saving to Perk. Empty list means ready."""
+    errs: list[str] = []
+    if not item.perk_expense_id:
+        errs += file_problems(item.path)
+    if item.read_by_perk:   # receipt details come from Perk; only check them once it has read them
+        errs += receipt_problems(item, fo)
     if cfg.require_category:
         if not item.category_id:
             errs.append("Category is required.")

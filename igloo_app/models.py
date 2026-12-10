@@ -61,6 +61,11 @@ class ExpenseItem:
     rotation: int = 0
 
     @property
+    def read_by_perk(self) -> bool:
+        """True once Perk has read the receipt (merchant, date, amount, GST)."""
+        return self.stage in (Stage.READ_BY_PERK, Stage.FIELDS_SAVED, Stage.PARTICIPANTS_SAVED, Stage.SUBMITTED)
+
+    @property
     def file_name(self) -> str:
         return Path(self.path).name
 

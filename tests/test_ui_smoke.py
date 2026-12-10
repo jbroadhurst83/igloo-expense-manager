@@ -63,4 +63,11 @@ def test_main_window_import_and_dropdowns(app, tmp_path):
     assert pump(app, lambda: w.fo is not None and w.fo.loaded_from_expense == "e1")
     assert [p.email for p in w.items[0].participants] == ["me@x.com"]
     assert len(store.load_items()) == 2
+    # Before sending, the form hides what Perk reads and never writes those fields.
+    w.table.selectRow(0)
+    app.processEvents()
+    assert w.form.receipt_box.isHidden() and not w.form.pending.isHidden()
+    w.form.comment.setPlainText("Lunch with client")
+    it = w.items[0]
+    assert it.comment == "Lunch with client" and it.expense_date == "" and it.total_amount is None
     w.close()

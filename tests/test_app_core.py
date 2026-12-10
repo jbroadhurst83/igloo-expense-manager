@@ -165,8 +165,15 @@ def test_validation_messages():
     fo = parse_form_options(FORM_PAYLOAD)
     item = ExpenseItem(path="nope.gif", sha256="x", merchant="", expense_date="2999-01-01", total_amount=0,
                        currency="XYZ", category_id="Gone", comment="")
+    # Before Perk has read the receipt, its details are not the user's job: no errors about them.
     errs = " | ".join(validate(item, fo, DEFAULT))
-    for frag in ("PDF, JPG", "merchant", "future", "greater than zero", "XYZ", "no longer available", "Cost object", "Comments"):
+    for frag in ("PDF, JPG", "no longer available", "Cost object", "Comments"):
+        assert frag in errs
+    for frag in ("merchant", "future", "amount", "XYZ"):
+        assert frag not in errs
+    item.stage = Stage.READ_BY_PERK
+    errs = " | ".join(validate(item, fo, DEFAULT))
+    for frag in ("merchant", "future", "amount", "XYZ"):
         assert frag in errs
 
 

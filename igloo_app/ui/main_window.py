@@ -42,6 +42,14 @@ STAGE_TEXT = {
 COLS = ["", "Receipt", "Merchant", "Date", "Amount", "Status"]
 
 
+def short_date(iso: str) -> str:
+    import datetime as dt
+    try:
+        return dt.date.fromisoformat(iso).strftime("%d %b").lstrip("0")
+    except ValueError:
+        return ""
+
+
 def usable_preset_values(p, fo: FormOptions | None) -> dict:
     """Preset values minus any that Perk no longer offers."""
     vals = preset_values(p)
@@ -204,7 +212,7 @@ class MainWindow(QMainWindow):
                 theme.ERROR if it.stage in (Stage.ERROR, Stage.AMBIGUOUS) or it.last_error else (
                     theme.WARN if errs or it.perk_warnings else theme.MUTED))
             st.setForeground(QColor(colour))
-            row = [chk, QStandardItem(it.file_name), QStandardItem(it.merchant), QStandardItem(it.expense_date),
+            row = [chk, QStandardItem(it.file_name), QStandardItem(it.merchant), QStandardItem(short_date(it.expense_date)),
                    QStandardItem(amount), st]
             for c in row[1:]:
                 c.setEditable(False)
@@ -240,7 +248,7 @@ class MainWindow(QMainWindow):
     def _item_edited(self, it: ExpenseItem) -> None:
         self.store.save_item(it)
         r = self.items.index(it)
-        for col, val in ((2, it.merchant), (3, it.expense_date),
+        for col, val in ((2, it.merchant), (3, short_date(it.expense_date)),
                          (4, f"{it.total_amount:,.2f} {it.currency}" if it.total_amount else "")):
             self.model.item(r, col).setText(val)
         self._update_summary()

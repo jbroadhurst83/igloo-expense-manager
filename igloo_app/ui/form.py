@@ -6,6 +6,7 @@ import re
 from PySide6.QtCore import QDate, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QFrame,
     QSizePolicy,
     QComboBox, QCompleter, QDateEdit, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
@@ -162,7 +163,6 @@ class ExpenseForm(QScrollArea):
         money = QHBoxLayout()
         money.addWidget(self.amount, 2)
         money.addWidget(self.currency, 1)
-        self.payment = QLabel("Paid privately (Perk) · card type is set below", objectName="Help")
         self.category = searchable(QComboBox())
         self.cost = searchable(QComboBox())
         self.tag_combos: dict[str, QComboBox] = {}
@@ -172,11 +172,23 @@ class ExpenseForm(QScrollArea):
 
         def lab(t):
             return QLabel(t, objectName="FieldLabel")
-        form.addRow(lab("Description (merchant)*"), self.merchant)
-        form.addRow(lab("Date*"), self.date)
-        form.addRow(lab("Total amount* / Currency*"), money)
-        form.addRow(lab("GST / tax (read by Perk)"), self.tax)
-        form.addRow(lab("Payment method"), self.payment)
+        # Receipt details: Perk reads these itself, so they only appear (for checking) after it has.
+        self.pending = QLabel(
+            "Perk reads the merchant, date, amount and GST from the receipt when you press "
+            "<b>Send to Perk</b>. You don't need to type them. You can fill in the fields below now "
+            "or after sending.", objectName="Help")
+        self.pending.setWordWrap(True)
+        outer.addWidget(self.pending)
+        self.receipt_box = QFrame()
+        rf = QFormLayout(self.receipt_box)
+        rf.setContentsMargins(0, 0, 0, 0)
+        rf.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        rf.addRow(lab("Read by Perk · check and correct if needed"))
+        rf.addRow(lab("Description (merchant)"), self.merchant)
+        rf.addRow(lab("Date"), self.date)
+        rf.addRow(lab("Total amount / Currency"), money)
+        rf.addRow(lab("GST / tax"), self.tax)
+        outer.addWidget(self.receipt_box)
         form.addRow(lab("Participants*"), self.participants)
         form.addRow(lab("Category*"), self.category)
         form.addRow(lab("Cost object*"), self.cost)
@@ -223,12 +235,15 @@ class ExpenseForm(QScrollArea):
             self._loading = False
             return
         self.header.setText(item.file_name)
+        read = item.read_by_perk
+        self.pending.setVisible(not read)
+        self.receipt_box.setVisible(read)
         self.merchant.setText(item.merchant)
         d = QDate.fromString(item.expense_date, "yyyy-MM-dd")
         self.date.setDate(d if d.isValid() else QDate.currentDate())
         self.amount.setValue(item.total_amount or 0)
         fill_combo(self.currency, [Option(c, c) for c in (fo.currencies or ["AUD"])], item.currency, "Currency")
-        self.tax.setText(f"{item.tax:.2f}" if item.tax is not None else "Read by Perk after upload")
+        self.tax.setText(f"{item.tax:.2f}" if item.tax is not None else "None found on the receipt")
         fill_combo(self.category, fo.categories, item.category_id)
         fill_combo(self.cost, fo.cost_objects, item.cost_center_id)
         for dim, cb in self.tag_combos.items():
@@ -244,10 +259,11 @@ class ExpenseForm(QScrollArea):
         if self._loading or not self.item:
             return
         it = self.item
-        it.merchant = self.merchant.text()
-        it.expense_date = self.date.date().toString("yyyy-MM-dd")
-        it.total_amount = round(self.amount.value(), 2) or None
-        it.currency = self.currency.currentData() or self.currency.currentText().strip().upper()[:3]
+        if it.read_by_perk:   # before that, Perk's own reading fills these
+            it.merchant = self.merchant.text()
+            it.expense_date = self.date.date().toString("yyyy-MM-dd")
+            it.total_amount = round(self.amount.value(), 2) or None
+            it.currency = self.currency.currentData() or self.currency.currentText().strip().upper()[:3]
         it.category_id = self.category.currentData() or ""
         it.cost_center_id = self.cost.currentData() or ""
         for dim, cb in self.tag_combos.items():
