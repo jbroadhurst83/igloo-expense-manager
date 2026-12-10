@@ -52,3 +52,15 @@ def test_pick_expense_prefers_latest_draft():
             {"id": "d2", "status": 0, "expenseDate": "2026-03-01"}]
     assert _pick_expense_id(rows) == "d2"
     assert _pick_expense_id([]) is None
+
+
+def test_trial_content_types():
+    from pathlib import Path
+
+    import pytest
+
+    from igloo_perk.trial import content_type_for
+    assert content_type_for(Path("a.JPG")) == "image/jpeg"
+    assert content_type_for(Path("a.pdf")) == "application/pdf"
+    with pytest.raises(ValueError):
+        content_type_for(Path("a.gif"))

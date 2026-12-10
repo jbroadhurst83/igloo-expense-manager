@@ -2,8 +2,9 @@
 
 A small command-line utility that signs an employee in to Perk with their own
 account and reports exactly what Perk's official MCP server lets this app do.
-It is the foundation the desktop app will be built on. It is **read-only**: it
-cannot create, edit, submit or upload expenses.
+It is the foundation the desktop app will be built on. Everything is **read-only** except
+`trial-upload`, which creates one draft expense only after you type CREATE.
+Nothing ever submits an expense.
 
 ## What it does
 
@@ -53,6 +54,13 @@ run-probe.bat -v report         :: verbose console output
 
 `call` accepts only the read-only tools listed in `igloo_perk/capabilities.py`.
 Argument names must come from `tools.json`; nothing is guessed.
+
+## Live trial (only with approval)
+
+Drag one receipt onto `trial-upload.bat`. It uploads it as a new **draft**
+expense, waits for Perk to read it, sets the Payment method tag to Company
+Credit Card and a test comment, and writes `trial-log.json`. It never submits.
+Perk MCP has no delete tool, so delete the test draft in the Perk web app.
 
 ## The output folder contains company data
 

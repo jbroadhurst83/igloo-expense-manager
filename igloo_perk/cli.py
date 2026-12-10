@@ -1,7 +1,7 @@
 """perk-probe: sign in to Perk and discover what the MCP server exposes.
 
-Every MCP call this tool makes is read-only. It cannot create, update, submit
-or upload anything.
+Every command is read-only except `trial-upload`, which creates one draft
+expense after you type CREATE. Nothing here ever submits an expense.
 """
 from __future__ import annotations
 
@@ -241,6 +241,57 @@ def cmd_report(args) -> int:
     return 0
 
 
+def cmd_trial_upload(args) -> int:
+    """Create ONE draft expense from a receipt, optionally set fields, never submit."""
+    from . import trial
+
+    path = Path(args.file)
+    if not path.is_file():
+        print(f"File not found: {path}", file=sys.stderr)
+        return 2
+    trial.content_type_for(path)
+    print("This creates ONE real DRAFT expense in your Perk account from:", path.name)
+    print("It will not be submitted. Perk MCP has no delete tool, so delete it afterwards in the Perk web app.")
+    if input('Type CREATE to continue: ').strip() != "CREATE":
+        print("Cancelled; nothing was created.")
+        return 0
+    out = _out_dir(args)
+    log: list = []
+    ps = PerkSession(args.server)
+    client = ps.mcp()
+    try:
+        payload = trial.upload_receipt(client, path, log)
+        expense_id = trial._find(payload, "expenseId", "expense_id")
+        print("Receipt uploaded. Waiting for Perk to read it...")
+        expense = trial.wait_for_ocr(client, expense_id, log) if expense_id else None
+        print("\nAs read by Perk:\n" + trial.summarise(expense))
+        patch: dict[str, Any] = {}
+        if args.category:
+            patch["category_id"] = args.category
+        if args.cost_center:
+            patch["cost_center_items"] = [{"id": args.cost_center, "pctWeight": 100}]
+        if args.comment:
+            patch["comment"] = args.comment
+        if args.tag:
+            patch["tags"] = dict(t.split("=", 1) for t in args.tag)
+        if patch and expense_id:
+            res = client.call_tool("expenses_update_expense", dict(patch, expense_id=expense_id))
+            log.append({"step": "update", "args": patch, "result": res})
+            print("\nUpdate " + ("FAILED: " + json.dumps(res.get("content"))[:400] if res.get("isError") else "applied."))
+            expense = trial.wait_for_ocr(client, expense_id, log, timeout=20)
+            print("\nAfter update:\n" + trial.summarise(expense))
+        elif patch:
+            print("No expense id in the upload response, so fields were not set. See trial-log.json.")
+    except Exception as e:
+        print(f"\nTrial stopped: {type(e).__name__}: {e}", file=sys.stderr)
+        return 1
+    finally:
+        client.close()
+        _dump(out / "trial-log.json", log)
+        print(f"\nFull log: {out / 'trial-log.json'} (send this to Claude)")
+    return 0
+
+
 def cmd_logout(args) -> int:
     existed = PerkSession(args.server).logout()
     print("Signed out and removed stored tokens." if existed else "No stored session.")
@@ -280,6 +331,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--search-users", help='JSON args for identity_search_users, e.g. \'{"query": "smith"}\'')
     s.add_argument("--form-options-args", action="append", help="extra JSON args to try for form options (repeatable)")
     s.set_defaults(fn=cmd_report)
+
+    s = sub.add_parser("trial-upload", help="LIVE: create one draft expense from a receipt (asks to confirm)")
+    s.add_argument("file")
+    s.add_argument("--category", help="category id from form options, e.g. ProjectLunch")
+    s.add_argument("--cost-center", help="cost object id from form options")
+    s.add_argument("--comment")
+    s.add_argument("--tag", action="append", help="dimensionId=optionId (repeatable)")
+    s.set_defaults(fn=cmd_trial_upload)
 
     sub.add_parser("logout", help="remove stored tokens").set_defaults(fn=cmd_logout)
     return p

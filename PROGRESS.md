@@ -46,33 +46,38 @@ built, and live sign-in plus read-only discovery confirmed on Jesse's account.
 
 ## Live results from Jesse's account (2026-12-10, read-only)
 
-Sign-in worked end to end on Windows. Role `traveler`; 19 tools visible, including all expense write tools.
+Sign-in works end to end on Windows. Role `traveler`; 19 tools visible, including all expense write tools.
+Form options were loaded for an existing draft (`n1GbfprTQn`).
 
-| Igloo field | How Perk MCP represents it | Settable via MCP? |
+| Igloo field | Perk representation (confirmed) | Settable via MCP |
 |---|---|---|
-| Receipt | `expenses_receipt_upload` (no `expense_id`) creates a new draft expense from the file; Perk OCR fills merchant, amount, date, tax. Signed-URL PUT to Google storage; base64 fallback up to 5 MB. JPEG/PNG/HEIC/HEIF/WEBP/PDF, 10 MB max. | Yes |
-| Merchant, date, amount, currency | `merchant`, `expense_date`, `total_amount`, `currency` | Yes (create and update) |
-| Tax | `taxItems` (e.g. rate AUSR 10%) from OCR only | Read only; comes from Perk OCR |
-| Category | `category_id` (e.g. "Project - Breakfast") | Yes |
-| Cost object | `cost_center_items` [{id, pctWeight}] (e.g. "Project Delivery", "IT") | Yes |
+| Receipt | `expenses_receipt_upload` (no `expense_id`) creates a draft; Perk OCR fills merchant, date, amount, currency, tax. Signed-URL PUT to Google storage; base64 fallback ≤ 5 MB. JPEG/PNG/HEIC/HEIF/WEBP/PDF ≤ 10 MB. | Yes |
+| Merchant, date, amount, currency | `merchant`, `expense_date`, `total_amount`, `currency`. Currencies offered: AUD, INR, SGD, MYR, USD, EUR, CHF. | Yes |
+| Tax | `taxItems` from OCR; `vatRates` catalog (AUSR 10% etc.) | No (OCR only) |
+| Category | `category_id`, e.g. `ProjectLunch` = "Project - Lunch". **Catalog returned only 6 categories for one draft** while history uses 22: may be filtered per expense. | Yes |
+| Cost object | `cost_center_items` [{id, pctWeight:100}]: "Project Delivery", "IT" | Yes |
+| Payment method ("Company Card") | Tag dimension `781667f6…`: Company Credit Card, Uber Business Account, Personal Expense. Perk's own `payment_method` is only `paidPrivately` here. | Yes, `tags` |
+| Expense type | Tag dimension `be2245cb…`: Customer Meeting, Director Travel, Inter Office Travel, N/A, Sales Travel, Supplier Meeting, Training | Yes, `tags` |
+| Project / job code | Tag dimension `0fed325f…`: IGV1146, MK153, E7051, E7276, E7300, IGV-585A, IGV1004 … | Yes, `tags` |
 | Comment | `comment` | Yes |
-| "Company Card" | **Not** Perk's `payment_method`: all 100 recent expenses are `paidPrivately`, and "Company Credit Card" appears as a **tag** (52/100). No Perk-issued cards on the account. | Yes, via `tags` {dimensionId: optionId}, pending dimension names |
-| Project code / Yes-No field | Also tags (e.g. "MK153 Integrate 2026", "Yes"/"No") | Yes, via `tags` |
-| Expense type | Not a native field. Likely a tag dimension or custom field; confirm from form options. | Probably, via `tags` |
-| Participants | Every expense has `participants: [{id, isExternal}]` (defaults to submitter). Form options can list participants. **No participants argument on create or update.** | **No** |
-| Drafts | Create and receipt upload both produce drafts (status 0); submit is a separate tool. | Yes |
-| Employee directory | `identity_search_users` visible to a traveler; result pending. | TBC |
+| Participants | `participants` [{id,isExternal}]; catalog lists only the user themself | **No** |
+| Employee directory | `identity_search_users` → "You do not have permission to search users." | **No** (traveler role) |
+| Draft / submit | Create and upload give status 0 (draft); `expenses_submit_expense` separate | Yes |
+| Delete | No delete tool | **No** |
+
+Tag dimension *labels* are not returned, only ids: the app needs a small mapping of dimension id → label (company setting, not options).
 
 ## Open questions
 
-1. Tag dimension names and custom fields: which tag is "Payment method", "Expense type", project? (Report v2 loads form options from an existing draft.)
-2. Participants: not writable via MCP. Options: ask Perk to expose it on `expenses_update_expense`, or set it via Playwright for that one field (Option D), or leave participants to the Perk web UI.
-3. Does the employee directory search work for a traveler?
-4. Can the corporate network PUT to Google storage for signed-URL uploads?
+1. Labels of the three tag dimensions in the Perk form (assumed: Payment method, Expense type, Project).
+2. Category catalog: full list or filtered? Check on a fresh draft during the trial.
+3. Participants: not writable and no directory. Options: Perk web UI per expense (app opens `expenseUrl`), Playwright for that field only, or ask Perk to add it.
+4. Signed-URL upload through the corporate network (trial will show).
+5. Exact `receipt_upload` response shape (trial will show).
 
 ## Next steps
 
-1. Jesse re-runs the report (v2) to capture form options, tag dimensions and directory search.
+1. With Jesse's approval, run `trial-upload.bat` on one receipt; Jesse deletes the draft afterwards.
 2. Map Igloo's five company fields to real schema fields; decide B vs D.
 3. With Jesse's explicit approval, create one test expense (sandbox if Perk provides one), upload a receipt, confirm it stays a draft, then delete or edit it.
 4. Then Phase 2: PySide6 app on top of `igloo_perk`.
