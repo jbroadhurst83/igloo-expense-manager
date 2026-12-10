@@ -82,6 +82,17 @@ One receipt (JPG) uploaded with `trial-upload.bat`. Result: **end-to-end success
 - **Perk flags duplicates itself**: `notifications` code 15 `potentialDuplicate` with `duplicateIds`. The app should surface these.
 - Payment method stays `paidPrivately` with the tag set, matching Igloo's existing expenses.
 
+## Participants via Perk web form (Option D)
+
+Read-only probe on the test draft (Edge, persistent profile, Jesse signed in once):
+- Accessible combobox **"Participants*"**; typing "Pete" queried `GET /api/spend/expense-service/app/v1/participants`
+  and showed option "Peter Smith · peter.smith@… · Igloo Vision PTY LTD" plus button "Add external participant".
+- Opening the picker with no text lists colleagues, so the web UI exposes the directory the MCP denies.
+- Chips expose "Remove <Name>" buttons; footer has "Save draft", "Submit", "Delete" (changes are not autosaved).
+- Plan: app collects participants (search via the picker, remembered colleagues), then a background step
+  opens each created draft, adds them, clicks Save draft, and verifies through MCP `participants`.
+- `participants-trial.bat` (live, needs approval) adds one colleague to the test draft and verifies.
+
 ## Open questions
 
 2. Category catalog: full list or filtered? Check on a fresh draft during the trial.

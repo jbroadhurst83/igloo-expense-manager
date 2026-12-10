@@ -308,6 +308,40 @@ def cmd_participants_probe(args) -> int:
     return 0 if res.get("steps") and res["steps"][-1]["step"].startswith("closed") else 1
 
 
+def cmd_participants_trial(args) -> int:
+    """LIVE: add participants to one DRAFT via the Perk web form, then verify via MCP."""
+    from dataclasses import asdict
+
+    from . import web_participants
+
+    url = f"https://app.perk.com/expenses/{args.expense_id}"
+    print(f"This adds {', '.join(args.add)} as participant(s) to draft {args.expense_id} and clicks Save draft.")
+    print("It never submits. You can remove them again in Perk.")
+    if input("Type ADD to continue: ").strip() != "ADD":
+        print("Cancelled; nothing changed.")
+        return 0
+    out = _out_dir(args)
+    res = web_participants.add_participants(url, args.add)
+    print(json.dumps(asdict(res), indent=2))
+    # Independent check through the official connection.
+    ps = PerkSession(args.server)
+    client = ps.mcp()
+    try:
+        q = client.call_tool("expenses_query_expenses", {
+            "filters": [{"field": "id", "comp": "==", "value": args.expense_id}], "limit": 1})
+        rows = tool_result_payload(q)
+        exp = rows[0] if isinstance(rows, list) and rows else {}
+    finally:
+        client.close()
+    parts = exp.get("participants") or []
+    print("\nParticipants according to Perk's official connection:")
+    for p_ in parts:
+        print(f"  - {p_.get('firstName', '')} {p_.get('lastName', '')} <{p_.get('email', p_.get('id'))}> status={exp.get('status')}")
+    _dump(out / "participants-trial.json", {"web": asdict(res), "mcp_expense": {k: exp.get(k) for k in ("id", "status", "participants")}})
+    print(f"\nLog: {out / 'participants-trial.json'} (send this to Claude)")
+    return 0 if res.saved else 1
+
+
 def cmd_logout(args) -> int:
     existed = PerkSession(args.server).logout()
     print("Signed out and removed stored tokens." if existed else "No stored session.")
@@ -361,6 +395,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--expense-url")
     s.add_argument("--search", default="", help="text to type into the picker, e.g. a colleague's surname")
     s.set_defaults(fn=cmd_participants_probe)
+
+    s = sub.add_parser("participants-trial", help="LIVE: add participants to one draft via the Perk web form")
+    s.add_argument("--expense-id", default="Xajv4xQhAb")
+    s.add_argument("--add", action="append", required=True, help="participant email (repeatable)")
+    s.set_defaults(fn=cmd_participants_trial)
 
     sub.add_parser("logout", help="remove stored tokens").set_defaults(fn=cmd_logout)
     return p

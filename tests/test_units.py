@@ -69,3 +69,9 @@ def test_trial_content_types():
 def test_signed_url_redacted():
     from igloo_perk.redact import redact
     assert "abc123" not in redact("https://storage.googleapis.com/x?X-Goog-Date=1&X-Goog-Signature=abc123")
+
+
+def test_option_name_parsing():
+    from igloo_perk.web_participants import _option_name
+    assert _option_name("P\n\nPeter Smith\npeter.smith@x.com · Igloo") == "Peter Smith"
+    assert _option_name("Peter Smith\npeter@x") == "Peter Smith"
