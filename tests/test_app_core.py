@@ -265,3 +265,18 @@ def test_clearing_a_saved_tag_is_flagged(env):
     assert item.saved_tags == {CARD_DIM: "ccard"}
     item.tags.clear()
     assert any("can't be cleared" in e for e in validate(item, fo, DEFAULT))
+
+
+def test_ambiguous_file_stays_quarantined_after_remove(env):
+    wf, svc, store, fo, item = env
+    svc.fail_request = httpx.ConnectError("dropped")
+    with pytest.raises(httpx.ConnectError):
+        wf.read_with_perk(item, fo)
+    store.delete_item(item.id)
+    again = ExpenseItem(path=item.path, sha256=item.sha256)
+    svc.fail_request = None
+    with pytest.raises(DuplicateReceipt, match="may already be in Perk"):
+        wf.read_with_perk(again, fo)
+    item.stage = Stage.AMBIGUOUS
+    wf.allow_retry(item)            # user checked Perk: no draft
+    assert store.uploaded_expense_for(item.sha256) is None

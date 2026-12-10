@@ -138,6 +138,7 @@ class ExpenseForm(QScrollArea):
         self.item: ExpenseItem | None = None
         self.fo: FormOptions | None = None
         self._loading = False
+        self.locked = False   # True while Perk calls run: no edits, even after selecting another row
         self.setWidgetResizable(True)
         self.setStyleSheet("QScrollArea { border: none; background: white; }")
         body = QWidget()
@@ -228,7 +229,7 @@ class ExpenseForm(QScrollArea):
     def load(self, item: ExpenseItem | None) -> None:
         self._loading = True
         self.item = item
-        self.setEnabled(item is not None)
+        self.setEnabled(item is not None and not self.locked)
         fo = self.fo or FormOptions()
         if item is None:
             self.header.setText("No receipt selected")

@@ -28,7 +28,12 @@ ParticipantsWriter = Callable[[str, list[str]], object]   # (expense_url, emails
 
 class DuplicateReceipt(Exception):
     def __init__(self, expense_id: str):
-        super().__init__(f"This receipt file was already sent to Perk (expense {expense_id}).")
+        if expense_id == "unconfirmed":
+            msg = ("This receipt file may already be in Perk: the connection dropped while it was being sent. "
+                   "Check Perk for a draft before sending it again.")
+        else:
+            msg = f"This receipt file was already sent to Perk (expense {expense_id})."
+        super().__init__(msg)
         self.expense_id = expense_id
 
 

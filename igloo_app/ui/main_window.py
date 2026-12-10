@@ -311,7 +311,7 @@ class MainWindow(QMainWindow):
             existing = self.store.uploaded_expense_for(h)
             if existing:
                 dup_perk.append(os.path.basename(f))
-                it.perk_warnings.append(f"This file was already sent to Perk (expense {existing}).")
+                it.perk_warnings.append(str(DuplicateReceipt(existing)))
             if self.me:
                 it.participants = [self.me]
             self.items.append(it)
@@ -398,6 +398,8 @@ class MainWindow(QMainWindow):
                   self.b_rm, self.form, self.menuBar()):
             w.setEnabled(not busy)
         self.setAcceptDrops(not busy)
+        self.form.locked = busy
+        self.form.setEnabled(not busy and self.form.item is not None)
         if text:
             self.status.showMessage(text)
 

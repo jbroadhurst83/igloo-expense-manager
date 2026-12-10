@@ -34,6 +34,9 @@ def merchant_key(merchant: str) -> str:
     return " ".join(words)
 
 
+UNCONFIRMED = "unconfirmed"   # upload request whose outcome is unknown
+
+
 class Store:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -78,6 +81,13 @@ class Store:
             "INSERT INTO ledger (item_id, sha256, stage, expense_id, detail, ts) VALUES (?,?,?,?,?,?)",
             (item.id, item.sha256, stage.value, item.perk_expense_id, detail[:500], time.time()),
         )
+        if stage == Stage.AMBIGUOUS and not item.perk_expense_id:
+            # Quarantine the file itself: removing and re-importing it must not lead to a second draft.
+            self.db.execute("INSERT OR IGNORE INTO uploaded (sha256, expense_id, file_name, ts) VALUES (?,?,?,?)",
+                            (item.sha256, UNCONFIRMED, item.file_name, time.time()))
+        elif stage in (Stage.ERROR, Stage.IMPORTED) and not item.perk_expense_id:
+            # Perk refused it outright, or the user checked Perk and found no draft: lift the quarantine.
+            self.db.execute("DELETE FROM uploaded WHERE sha256 = ? AND expense_id = ?", (item.sha256, UNCONFIRMED))
         if item.perk_expense_id and stage == Stage.UPLOAD_REQUESTED:
             self.db.execute(
                 "INSERT OR REPLACE INTO uploaded (sha256, expense_id, file_name, ts) VALUES (?,?,?,?)",
