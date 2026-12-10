@@ -93,3 +93,19 @@ def test_reimported_unconfirmed_receipt_needs_check(app, tmp_path):
     w.add_paths([str(f)])
     assert w.items[0].stage == Stage.AMBIGUOUS
     w.close()
+
+
+def test_landscape_receipt_previews_in_portrait(app, tmp_path):
+    from igloo_app.ui.preview import ReceiptPreview
+    f = tmp_path / "wide.png"
+    img = QImage(300, 100, QImage.Format.Format_RGB32)
+    img.fill(QColor("white"))
+    img.save(str(f))
+    p = ReceiptPreview()
+    p.resize(400, 600)
+    p.show_file(str(f))
+    pm = p.image.pixmap()
+    assert pm.height() > pm.width()          # stood up
+    p._rotate()                               # user can still turn it
+    pm = p.image.pixmap()
+    assert pm.width() > pm.height()

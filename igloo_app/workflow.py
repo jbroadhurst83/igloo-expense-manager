@@ -215,7 +215,7 @@ class Workflow:
 
     def save_to_perk(self, item: ExpenseItem, fo: Optional[FormOptions]) -> ExpenseItem:
         if item.stage not in (Stage.READ_BY_PERK, Stage.FIELDS_SAVED, Stage.PARTICIPANTS_SAVED):
-            raise PerkToolError("Send the receipt to Perk first.")
+            raise PerkToolError("Press Read Receipts first, so Perk can read this receipt.")
         errs = validate(item, fo, self.cfg)
         if errs:
             raise PerkToolError(errs[0])

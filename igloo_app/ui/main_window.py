@@ -91,7 +91,7 @@ class MainWindow(QMainWindow):
     def _build_menu(self, user_label: str) -> None:
         mb = self.menuBar()
         f = mb.addMenu("&File")
-        for text, fn in (("Import receipts…", self.import_files), ("Import folder…", self.import_folder),
+        for text, fn in (("Import a Receipt…", self.import_files), ("Add Folder…", self.import_folder),
                          ("Upload history", self.show_history), ("Quit", self.close)):
             a = QAction(text, self)
             a.triggered.connect(fn)
@@ -123,9 +123,9 @@ class MainWindow(QMainWindow):
         ll = QVBoxLayout(left)
         ll.setContentsMargins(8, 0, 8, 8)
         btns = QHBoxLayout()
-        self.b_imp = QPushButton("Import receipts", objectName="Primary")
+        self.b_imp = QPushButton("Import a Receipt", objectName="Primary")
         self.b_imp.clicked.connect(self.import_files)
-        self.b_dir = QPushButton("Folder…")
+        self.b_dir = QPushButton("Add Folder")
         self.b_dir.clicked.connect(self.import_folder)
         self.b_rm = QPushButton("Remove")
         self.b_rm.clicked.connect(self.remove_selected)
@@ -173,7 +173,7 @@ class MainWindow(QMainWindow):
         self.b_preset.clicked.connect(self.presets)
         self.b_save_local = QPushButton("Save locally")
         self.b_save_local.clicked.connect(self.save_local)
-        self.b_read = QPushButton("Send to Perk", objectName="Primary")
+        self.b_read = QPushButton("Read Receipts", objectName="Primary")
         self.b_read.setToolTip("Upload receipts. Perk creates a draft for each and reads the details.")
         self.b_read.clicked.connect(self.send_to_perk)
         self.b_save = QPushButton("Save to Perk", objectName="Primary")
@@ -300,7 +300,7 @@ class MainWindow(QMainWindow):
 
     def import_files(self) -> None:
         exts = " ".join("*" + x for x in RECEIPT_TYPES)
-        paths, _ = QFileDialog.getOpenFileNames(self, "Import receipts", str(Path.home()), f"Receipts ({exts})")
+        paths, _ = QFileDialog.getOpenFileNames(self, "Import a Receipt", str(Path.home()), f"Receipts ({exts})")
         self.add_paths(paths)
 
     def import_folder(self) -> None:
@@ -483,7 +483,7 @@ class MainWindow(QMainWindow):
             self.status.showMessage("Nothing to send: tick receipts that haven't been sent yet.", 6000)
             return
         if QMessageBox.question(
-                self, "Send to Perk",
+                self, "Read Receipts",
                 f"Create {len(items)} draft expense(s) in your Perk account from these receipts?\n\n"
                 "Perk reads each receipt and fills in the details. Nothing is submitted for approval.") \
                 != QMessageBox.StandardButton.Yes:
@@ -497,13 +497,13 @@ class MainWindow(QMainWindow):
                 self.wf.apply_defaults(it, self.fo)
             self.store.save_item(it)
 
-        self._run_batch("Send to Perk", items, step)
+        self._run_batch("Read Receipts", items, step)
 
     def save_to_perk(self) -> None:
         items = [it for it in (self.checked_items() or self.target_items())
                  if it.stage in (Stage.READ_BY_PERK, Stage.FIELDS_SAVED, Stage.PARTICIPANTS_SAVED)]
         if not items:
-            self.status.showMessage("Send receipts to Perk first, then save your changes.", 6000)
+            self.status.showMessage("Press Read Receipts first, then save your changes.", 6000)
             return
         bad = [(it, validate(it, self.fo, self.cfg)) for it in items]
         bad = [(it, e) for it, e in bad if e]

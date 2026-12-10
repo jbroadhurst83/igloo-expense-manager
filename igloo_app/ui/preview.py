@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 
 from PySide6.QtCore import QSize, Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QImage, QPixmap, QTransform
+from PySide6.QtGui import QDesktopServices, QImage, QImageReader, QPixmap, QTransform
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 try:
@@ -86,7 +86,9 @@ class ReceiptPreview(QWidget):
             size = self._pdf.pagePointSize(self.page)
             scale = 2.0
             return self._pdf.render(self.page, QSize(int(size.width() * scale), int(size.height() * scale)))
-        img = QImage(self.path)
+        reader = QImageReader(self.path)
+        reader.setAutoTransform(True)   # honour the camera's orientation tag (phone photos)
+        img = reader.read()
         return None if img.isNull() else img
 
     def _render(self) -> None:
@@ -96,8 +98,10 @@ class ReceiptPreview(QWidget):
             self.image.setText("Preview not available for this file. Use ‘Open original’."
                                if self.path else "Select a receipt to preview it")
             return
-        if self.rotation:
-            img = img.transformed(QTransform().rotate(self.rotation))
+        # Receipts are portrait: stand a landscape picture up, then apply the user's own Rotate clicks.
+        turn = ((90 if img.width() > img.height() else 0) + self.rotation) % 360
+        if turn:
+            img = img.transformed(QTransform().rotate(turn))
         avail = self.scroll.viewport().size()
         fit = min(avail.width() / max(1, img.width()), avail.height() / max(1, img.height()))
         w = max(50, int(img.width() * fit * self.zoom))

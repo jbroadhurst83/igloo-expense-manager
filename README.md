@@ -105,8 +105,8 @@ See `PROGRESS.md` for findings, decisions and open questions.
 Double-click `run-app.bat` (needs Python 3.10+ for now; the final release is a single .exe).
 
 1. **Sign in with Perk** in your browser (SSO and MFA as usual). The app never sees your password.
-2. **Import receipts** (files, a folder, or drag and drop). Duplicates are skipped by file fingerprint.
-3. **Send to Perk** creates one *draft* per receipt; Perk reads merchant, date, amount and GST.
+2. **Import a Receipt** or **Add Folder** (or drag and drop). Duplicates are skipped by file fingerprint.
+3. **Read Receipts** creates one *draft* per receipt; Perk reads merchant, date, amount and GST.
 4. Review each draft in the three-panel window, or tick several and use **Bulk edit** / **Presets**.
    Category, cost object and the Igloo tag dropdowns are loaded live from Perk.
 5. **Save to Perk** writes your fields, then adds participants through Perk's own web form

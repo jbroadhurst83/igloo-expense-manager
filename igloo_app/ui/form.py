@@ -176,7 +176,7 @@ class ExpenseForm(QScrollArea):
         # Receipt details: Perk reads these itself, so they only appear (for checking) after it has.
         self.pending = QLabel(
             "Perk reads the merchant, date, amount and GST from the receipt when you press "
-            "<b>Send to Perk</b>. You don't need to type them. You can fill in the fields below now "
+            "<b>Read Receipts</b>. You don't need to type them. You can fill in the fields below now "
             "or after sending.", objectName="Help")
         self.pending.setWordWrap(True)
         outer.addWidget(self.pending)
