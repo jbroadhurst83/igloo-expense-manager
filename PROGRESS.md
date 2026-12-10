@@ -4,7 +4,7 @@
 
 Phase 1, integration feasibility. Research done; sign-in and discovery utility
 built, and live sign-in plus read-only discovery confirmed on Jesse's account.
-**Option B confirmed for everything except participants.**
+**Phase 1 complete: Option B confirmed live for everything except participants.**
 
 ## Live checks against mcp.perk.com (2026-12-10, no account used)
 
@@ -67,17 +67,26 @@ Form options were loaded for an existing draft (`n1GbfprTQn`).
 
 Tag dimension *labels* are not returned, only ids: the app needs a small mapping of dimension id → label (company setting, not options).
 
+## Live write trial (2026-12-10, approved by Jesse)
+
+One receipt (JPG) uploaded with `trial-upload.bat`. Result: **end-to-end success.**
+- `expenses_receipt_upload` returned `expenseId`, `signedUrl` (10 min), `requiredHeaders` (`Content-Type`, `x-goog-content-length-range`), `expenseUrl`.
+- PUT to `storage.googleapis.com` from Jesse's network: HTTP 200.
+- Perk OCR finished within one poll: merchant "MEL T4 Quickshots", 2026-09-17, AUD 17.75, GST AUSR 1.61; it also auto-picked category "Project - Lunch" and default cost object "Project Delivery".
+- `expenses_update_expense` with `tags` {payment dimension: Company Credit Card} and `comment` applied; `tagNames` shows "Company Credit Card".
+- Status stayed 0 (draft). `meta.allowedActions` = ["delete"] (UI only; no MCP delete tool).
+- **Perk flags duplicates itself**: `notifications` code 15 `potentialDuplicate` with `duplicateIds`. The app should surface these.
+- Payment method stays `paidPrivately` with the tag set, matching Igloo's existing expenses.
+
 ## Open questions
 
 1. Labels of the three tag dimensions in the Perk form (assumed: Payment method, Expense type, Project).
 2. Category catalog: full list or filtered? Check on a fresh draft during the trial.
 3. Participants: not writable and no directory. Options: Perk web UI per expense (app opens `expenseUrl`), Playwright for that field only, or ask Perk to add it.
-4. Signed-URL upload through the corporate network (trial will show).
-5. Exact `receipt_upload` response shape (trial will show).
 
 ## Next steps
 
-1. With Jesse's approval, run `trial-upload.bat` on one receipt; Jesse deletes the draft afterwards.
+1. Jesse deletes the test draft `Xajv4xQhAb` in Perk. ✔ trial done.
 2. Map Igloo's five company fields to real schema fields; decide B vs D.
 3. With Jesse's explicit approval, create one test expense (sandbox if Perk provides one), upload a receipt, confirm it stays a draft, then delete or edit it.
 4. Then Phase 2: PySide6 app on top of `igloo_perk`.

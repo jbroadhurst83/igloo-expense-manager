@@ -35,6 +35,8 @@ _PATTERNS = [
         re.compile(r"(?i)('(?:%s)'\s*:\s*')[^']*(')" % "|".join(_SECRET_KEYS)),
         r"\1[REDACTED]\2",
     ),
+    # Signed storage URLs
+    (re.compile(r"(?i)(X-Goog-Signature=)[0-9a-f]+"), r"\1[REDACTED]"),
     # Bare JWTs
     (re.compile(r"\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+"), "[REDACTED_JWT]"),
 ]

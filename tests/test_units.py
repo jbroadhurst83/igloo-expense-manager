@@ -64,3 +64,8 @@ def test_trial_content_types():
     assert content_type_for(Path("a.pdf")) == "application/pdf"
     with pytest.raises(ValueError):
         content_type_for(Path("a.gif"))
+
+
+def test_signed_url_redacted():
+    from igloo_perk.redact import redact
+    assert "abc123" not in redact("https://storage.googleapis.com/x?X-Goog-Date=1&X-Goog-Signature=abc123")

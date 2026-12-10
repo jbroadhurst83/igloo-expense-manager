@@ -287,7 +287,8 @@ def cmd_trial_upload(args) -> int:
         return 1
     finally:
         client.close()
-        _dump(out / "trial-log.json", log)
+        from .redact import redact
+        (out / "trial-log.json").write_text(redact(json.dumps(log, indent=2, ensure_ascii=False, default=str)), encoding="utf-8")
         print(f"\nFull log: {out / 'trial-log.json'} (send this to Claude)")
     return 0
 
