@@ -344,3 +344,14 @@ def test_submit_clears_old_error(env):
     item.last_error = "Perk timed out"
     wf.submit(item)
     assert item.stage == Stage.SUBMITTED and item.last_error == ""
+
+
+def test_participants_already_in_perk_need_no_browser(env):
+    wf, svc, store, fo, item = env
+    wf.read_with_perk(item, fo)
+    item.comment = "x"
+    item.participants = [Participant(email="me@x.com"), Participant(email="peter@x.com")]
+    svc.expenses["E1"]["participants"] = [{"email": "me@x.com"}, {"email": "peter@x.com"}]
+    wf.participants_writer = None
+    wf.save_to_perk(item, fo)
+    assert item.stage == Stage.PARTICIPANTS_SAVED and item.last_error == ""

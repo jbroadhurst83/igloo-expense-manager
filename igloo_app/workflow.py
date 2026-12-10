@@ -264,28 +264,24 @@ class Workflow:
 
     def save_participants(self, item: ExpenseItem) -> None:
         extra = self.extra_participants(item)
-        remote = self._remote_participants(item)
-        unwanted = self._unwanted(item, remote)
-        if not extra and not unwanted:
-            self.store.record(item, Stage.PARTICIPANTS_SAVED, "only submitter")
-            return
-        if not extra:
-            item.last_error = ("Still on the expense in Perk: " + ", ".join(unwanted) +
-                               ". Remove them in Perk (Open in Perk), then save again.")
-            self.store.save_item(item)
-            return
-        if not self.participants_writer:
-            item.last_error = "Participants need the Perk web step, which is turned off in Settings."
-            self.store.save_item(item)
-            return
-        self.participants_writer(item.expense_url, [p.email for p in extra])
         have = self._remote_participants(item)
-        missing = [p.email for p in extra if p.email.lower() not in have]
+        missing = [p for p in extra if p.email.lower() not in have]
+        # The browser step is needed only for people Perk doesn't have yet (e.g. none if they
+        # were added in Perk directly, or on a re-save).
+        if missing:
+            if not self.participants_writer:
+                item.last_error = ("Add these participants in Perk (Open in Perk), then save again: " +
+                                   ", ".join(p.email for p in missing) + ".")
+                self.store.save_item(item)
+                return
+            self.participants_writer(item.expense_url, [p.email for p in missing])
+            have = self._remote_participants(item)
+            missing = [p for p in extra if p.email.lower() not in have]
         unwanted = self._unwanted(item, have)
         if missing or unwanted:
             parts = []
             if missing:
-                parts.append("Not added in Perk yet: " + ", ".join(missing) + ".")
+                parts.append("Not added in Perk yet: " + ", ".join(p.email for p in missing) + ".")
             if unwanted:
                 parts.append("Still on the expense in Perk: " + ", ".join(unwanted) +
                              ". Remove them in Perk (Open in Perk), then save again.")
@@ -295,7 +291,7 @@ class Workflow:
         for p in extra:
             self.store.remember_colleague(p, used=True)
         item.last_error = ""
-        self.store.record(item, Stage.PARTICIPANTS_SAVED, f"{len(extra)} verified")
+        self.store.record(item, Stage.PARTICIPANTS_SAVED, f"{len(extra)} verified" if extra else "only submitter")
 
     def submit(self, item: ExpenseItem) -> None:
         if item.stage != Stage.PARTICIPANTS_SAVED or item.dirty:
