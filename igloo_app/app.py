@@ -120,6 +120,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("Igloo Expense Manager")
     app.setStyleSheet(theme.QSS)
+    app.setWindowIcon(theme.app_icon())
     ctl = Controller(app)
 
     def excepthook(t, v, tb):

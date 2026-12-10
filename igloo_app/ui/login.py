@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from igloo_perk.oauth import AuthError
 
-from . import worker
+from . import theme, worker
 
 
 def friendly_auth_error(e: Exception) -> str:
@@ -29,17 +29,24 @@ class LoginWindow(QWidget):
     def __init__(self, perk_session):
         super().__init__()
         self.ps = perk_session
-        self.setObjectName("Page")
+        self.setObjectName("Hero")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setWindowTitle("Igloo Expense Manager")
-        self.resize(560, 520)
+        self.resize(560, 600)
+
+        logo = QLabel()
+        logo.setPixmap(theme.logo_pixmap(96))
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title = QLabel("Expense Manager", objectName="Title")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        sub = QLabel("Turn a folder of receipts into Perk expenses in minutes.", objectName="Subtitle")
+        sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         card = QFrame(objectName="Panel")
+        card.setFixedWidth(440)
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(40, 40, 40, 40)
+        lay.setContentsMargins(32, 32, 32, 32)
         lay.setSpacing(14)
-        lay.addWidget(QLabel("Igloo Expense Manager", objectName="Title"))
-        lay.addWidget(QLabel("Turn a folder of receipts into Perk expenses in minutes.", objectName="Subtitle"))
-        lay.addSpacing(12)
         self.button = QPushButton("Sign in with Perk", objectName="Primary")
         self.button.setMinimumHeight(40)
         self.button.clicked.connect(self.start)
@@ -50,18 +57,24 @@ class LoginWindow(QWidget):
             "Manager so you stay signed in.", objectName="Help")
         note.setWordWrap(True)
         lay.addWidget(note)
-        self.status = QLabel("", objectName="Subtitle")
+        self.status = QLabel("", objectName="Help")
         self.status.setWordWrap(True)
         lay.addWidget(self.status)
-        lay.addStretch(1)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(40, 40, 40, 40)
+        outer.setContentsMargins(40, 48, 40, 40)
+        outer.setSpacing(10)
+        outer.addStretch(1)
+        outer.addWidget(logo)
+        outer.addWidget(title)
+        outer.addWidget(sub)
+        outer.addSpacing(24)
         outer.addWidget(card, alignment=Qt.AlignmentFlag.AlignCenter)
+        outer.addStretch(2)
 
     def start(self) -> None:
         self.button.setEnabled(False)
-        self.status.setObjectName("Subtitle")
+        self.status.setObjectName("Help")
         self.status.setText("Waiting for you to finish signing in in your browser…")
         worker.run(self.ps.login, on_done=lambda _: self.signed_in.emit(), on_failed=self._failed)
 

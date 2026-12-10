@@ -79,6 +79,8 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Igloo Expense Manager")
         self.resize(1440, 880)
         self.setAcceptDrops(True)
+        self.user_label = user_label
+        self.setWindowIcon(theme.app_icon())
         self._build_menu(user_label)
         self._build_body()
         self._refresh_table()
@@ -182,9 +184,27 @@ class MainWindow(QMainWindow):
         for b in (self.b_bulk, self.b_preset, self.b_save_local, self.b_read, self.b_save, self.b_submit):
             bl.addWidget(b)
 
+        # Brand bar: Igloo mark + product name, signed-in user on the right.
+        brand = QFrame(objectName="Brand")
+        brl = QHBoxLayout(brand)
+        brl.setContentsMargins(14, 4, 18, 4)
+        mark = QLabel()
+        mark.setPixmap(theme.logo_pixmap(46))
+        brl.addWidget(mark)
+        brl.addSpacing(8)
+        brl.addWidget(QLabel("Expense Manager", objectName="BrandTitle"))
+        brl.addStretch(1)
+        brl.addWidget(QLabel(self.user_label, objectName="BrandUser"))
+
         page = QWidget(objectName="Page")
-        pl = QVBoxLayout(page)
+        root = QVBoxLayout(page)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(brand)
+        body = QWidget()
+        pl = QVBoxLayout(body)
         pl.setContentsMargins(10, 10, 10, 0)
+        root.addWidget(body, 1)
         pl.addWidget(split, 1)
         pl.addWidget(bar)
         self.setCentralWidget(page)
