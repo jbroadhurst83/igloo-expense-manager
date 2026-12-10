@@ -6,8 +6,8 @@ import os
 from collections import defaultdict
 from pathlib import Path
 
-from PySide6.QtCore import QRect, Qt
-from PySide6.QtGui import QAction, QColor, QFont, QFontMetrics, QStandardItem, QStandardItemModel
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt
+from PySide6.QtGui import QAction, QColor, QFont, QFontMetrics, QPainter, QPen, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
     QMessageBox, QPushButton, QSizePolicy, QSplitter, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableView, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
@@ -43,6 +43,46 @@ STAGE_TEXT = {
 }
 COLS = ["", "Receipt", "Amount", "Project", "Status"]
 SUBTITLE = Qt.ItemDataRole.UserRole + 1
+
+
+class TickCell(QStyledItemDelegate):
+    """Our own tick box, centred in its column, so the platform style can never clip it."""
+    SIZE = 18
+
+    def paint(self, painter, option, index):
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.features &= ~QStyleOptionViewItem.ViewItemFeature.HasCheckIndicator
+        opt.text = ""
+        opt.widget.style().drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+        on = index.data(Qt.ItemDataRole.CheckStateRole) == Qt.CheckState.Checked.value or \
+            index.data(Qt.ItemDataRole.CheckStateRole) == Qt.CheckState.Checked
+        hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        n = self.SIZE
+        box = QRectF(option.rect.center().x() - n / 2 + 1, option.rect.center().y() - n / 2 + 1, n - 1, n - 1)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(theme.BLUE if on or hover else "#aab2bb"), 1.5))
+        painter.setBrush(QColor(theme.BLUE if on else "white"))
+        painter.drawRoundedRect(box, 4, 4)
+        if on:
+            pen = QPen(QColor("white"), 2)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            x, y = box.left(), box.top()
+            painter.drawPolyline([QPointF(x + n * 0.26, y + n * 0.52), QPointF(x + n * 0.43, y + n * 0.68),
+                                  QPointF(x + n * 0.74, y + n * 0.34)])
+        painter.restore()
+
+    def editorEvent(self, event, model, option, index):
+        if event.type() == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton \
+                and option.rect.contains(event.position().toPoint()):
+            cur = model.data(index, Qt.ItemDataRole.CheckStateRole)
+            on = cur in (Qt.CheckState.Checked, Qt.CheckState.Checked.value)
+            model.setData(index, Qt.CheckState.Unchecked if on else Qt.CheckState.Checked, Qt.ItemDataRole.CheckStateRole)
+            return True
+        return super().editorEvent(event, model, option, index)
 
 
 class ReceiptCell(QStyledItemDelegate):
@@ -192,8 +232,9 @@ class MainWindow(QMainWindow):
         # Tick box fixed; Receipt and Merchant share the spare width; the short columns fit their text.
         hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        hh.resizeSection(0, 38)
+        hh.resizeSection(0, 44)
         hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.table.setItemDelegateForColumn(0, TickCell(self.table))
         self.table.setItemDelegateForColumn(1, ReceiptCell(self.table))
         self.table.setItemDelegateForColumn(2, ReceiptCell(self.table))   # amount, date underneath
         self.table.selectionModel().currentRowChanged.connect(lambda cur, _: self._select(cur.row()))

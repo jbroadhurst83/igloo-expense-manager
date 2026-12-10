@@ -60,7 +60,6 @@ QTableView {{ background: white; border: none; gridline-color: transparent; sele
 QHeaderView::section {{ background: white; border: none; border-bottom: 2px solid {NAVY}; padding: 6px 10px; color: {NAVY}; font-weight: 700; }}
 QTableView {{ outline: 0; }}
 QTableView::item {{ padding: 0 10px; border: none; }}
-QTableView::indicator {{ margin-left: 10px; }}
 QStatusBar, QFrame#Toolbar {{ background: white; border-top: 1px solid {LINE}; }}
 QListWidget#Chips {{ border: none; background: transparent; }}
 QSplitter::handle {{ background: {BG}; width: 8px; }}
@@ -117,10 +116,10 @@ QLabel#CardTitle {{ font-weight: 700; color: {NAVY}; background: transparent; }}
 QLabel#CardSub {{ color: {MUTED}; font-size: 9pt; background: transparent; }}
 
 /* Checkboxes */
-QCheckBox::indicator, QTableView::indicator {{ width: 16px; height: 16px; border: 1.5px solid #aab2bb;
+QCheckBox::indicator {{ width: 16px; height: 16px; border: 1.5px solid #aab2bb;
     border-radius: 4px; background: white; }}
-QCheckBox::indicator:hover, QTableView::indicator:hover {{ border-color: {BLUE}; }}
-QCheckBox::indicator:checked, QTableView::indicator:checked {{ background: {BLUE}; border-color: {BLUE};
+QCheckBox::indicator:hover {{ border-color: {BLUE}; }}
+QCheckBox::indicator:checked {{ background: {BLUE}; border-color: {BLUE};
     image: url({A}/check.svg); }}
 
 /* Slim scroll bars: no arrows, rounded thumb that darkens on hover */
