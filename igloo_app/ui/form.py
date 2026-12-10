@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..company import CompanyConfig
-from ..models import ExpenseItem, FormOptions, Option, Participant
+from ..models import ExpenseItem, FormOptions, Option, Participant, Stage
 from ..store import Store
 from ..validation import validate
 
@@ -229,7 +229,7 @@ class ExpenseForm(QScrollArea):
     def load(self, item: ExpenseItem | None) -> None:
         self._loading = True
         self.item = item
-        self.setEnabled(item is not None and not self.locked)
+        self.setEnabled(item is not None and not self.locked and item.stage != Stage.SUBMITTED)
         fo = self.fo or FormOptions()
         if item is None:
             self.header.setText("No receipt selected")

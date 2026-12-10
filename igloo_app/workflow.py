@@ -5,6 +5,7 @@ save_to_perk:   apply reviewed fields (idempotent PATCH), then participants.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import time
@@ -16,12 +17,15 @@ from igloo_perk.mcp_client import McpError
 
 from . import categorise
 from .company import CompanyConfig
-from .models import ExpenseItem, FormOptions, Participant, Stage
+from .models import ExpenseItem, FormOptions, Participant, Stage, sha256_file
 from .service import RECEIPT_TYPES, PerkService, PerkToolError
 from .store import Store
 from .validation import file_problems, validate
 
 log = logging.getLogger(__name__)
+
+CHANGED = ("This receipt file was changed after it was imported. Put the original back, "
+           "or remove it and import the new file.")
 
 ParticipantsWriter = Callable[[str, list[str]], object]   # (expense_url, emails) -> result
 
@@ -56,6 +60,8 @@ class Workflow:
             problems = file_problems(item.path)
             if problems:
                 raise PerkToolError(problems[0])
+            if sha256_file(item.path) != item.sha256:
+                raise PerkToolError(CHANGED)
             existing = self.store.uploaded_expense_for(item.sha256)
             if existing and not allow_duplicate:
                 raise DuplicateReceipt(existing)
@@ -115,6 +121,10 @@ class Workflow:
             resp = self._request_upload(item, attach_to=item.perk_expense_id)
         with open(item.path, "rb") as f:
             data = f.read()
+        if hashlib.sha256(data).hexdigest() != item.sha256:
+            item.last_error = CHANGED
+            self.store.save_item(item)
+            raise PerkToolError(CHANGED)
         try:
             self.svc.put_signed(resp["signedUrl"], resp.get("requiredHeaders") or {}, data)
         except (PerkToolError, httpx.HTTPError) as e:

@@ -280,3 +280,12 @@ def test_ambiguous_file_stays_quarantined_after_remove(env):
     item.stage = Stage.AMBIGUOUS
     wf.allow_retry(item)            # user checked Perk: no draft
     assert store.uploaded_expense_for(item.sha256) is None
+
+
+def test_changed_file_is_not_uploaded(env):
+    wf, svc, store, fo, item = env
+    with open(item.path, "ab") as f:
+        f.write(b"edited")
+    with pytest.raises(PerkToolError, match="changed after it was imported"):
+        wf.read_with_perk(item, fo)
+    assert svc.calls == [] and item.stage == Stage.IMPORTED

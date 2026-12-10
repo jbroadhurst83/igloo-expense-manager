@@ -344,9 +344,10 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ edits
     def bulk_edit(self) -> None:
-        targets = self.checked_items()
+        targets = [t for t in self.checked_items() if t.stage != Stage.SUBMITTED]   # submitted = read-only
         if not targets:
-            QMessageBox.information(self, "Bulk edit", "Tick the receipts you want to change first.")
+            QMessageBox.information(self, "Bulk edit", "Tick the receipts you want to change first "
+                                    "(submitted expenses can't be changed here).")
             return
         dlg = FieldPicker(f"Bulk edit {len(targets)} receipts", self.cfg, self.fo, self.store)
         if dlg.exec() == QDialog.DialogCode.Accepted:
@@ -358,7 +359,7 @@ class MainWindow(QMainWindow):
     def presets(self) -> None:
         dlg = PresetsDialog(self.cfg, self.fo, self.store)
         if dlg.exec() and dlg.applied:
-            targets = self.target_items()
+            targets = [t for t in self.target_items() if t.stage != Stage.SUBMITTED]
             stale = stale_preset_values(dlg.applied, self.fo)
             if stale:
                 QMessageBox.warning(self, "Preset out of date",
@@ -399,7 +400,7 @@ class MainWindow(QMainWindow):
             w.setEnabled(not busy)
         self.setAcceptDrops(not busy)
         self.form.locked = busy
-        self.form.setEnabled(not busy and self.form.item is not None)
+        self.form.load(self.form.item)   # re-applies the lock and read-only rules
         if text:
             self.status.showMessage(text)
 
