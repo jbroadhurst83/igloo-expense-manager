@@ -109,6 +109,9 @@ class ProjectsDialog(QDialog):
         lay.addLayout(bottom)
 
         self.name.textEdited.connect(self._name_edited)
+        # Once the user picks a Perk project themselves, typing in the name no longer changes it.
+        self._perk_manual = False
+        self.perk.activated.connect(lambda _i: setattr(self, "_perk_manual", True))
         self.start.dateChanged.connect(lambda d: self.end.date() < d and self.end.setDate(d))
         self._reload()
 
@@ -160,6 +163,7 @@ class ProjectsDialog(QDialog):
             d = QDate.fromString(iso, "yyyy-MM-dd")
             w.setDate(d if d.isValid() else QDate.currentDate())
         fill_combo(self.perk, self._perk_options(), p.perk_project_id, "None / not a Perk project")
+        self._perk_manual = bool(p.perk_project_id)   # a saved choice is kept
         self.comment.setText(p.comment)
         self.err.setText("")
         self.b_del.setEnabled(any(x.id == p.id for x in self.projects))
@@ -172,13 +176,11 @@ class ProjectsDialog(QDialog):
         self.name.setFocus()
 
     def _name_edited(self, text: str) -> None:
-        if self._loading or self.perk.currentData():
+        if self._loading or self._perk_manual:
             return
-        guess = guess_perk_project(text, self.fo, self.cfg)
-        if guess:
-            idx = self.perk.findData(guess)
-            if idx >= 0:
-                self.perk.setCurrentIndex(idx)
+        # Re-guess on every keystroke: "IGV-112" may match IGV112 on the way to "IGV-1127".
+        idx = self.perk.findData(guess_perk_project(text, self.fo, self.cfg) or "")
+        self.perk.setCurrentIndex(max(idx, 0))
 
     def _save(self) -> None:
         p = self.current or Project(name="", start="", end="")

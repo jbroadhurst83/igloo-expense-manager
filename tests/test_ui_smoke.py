@@ -170,3 +170,23 @@ def test_light_theme_survives_windows_dark_mode_and_wheel_scrolls_form(app):
     app.sendEvent(cb, ev)
     assert cb.currentIndex() == 0 and sb.value() > 0   # page scrolled, dropdown untouched
     f.close()
+
+
+def test_projects_dialog_reguesses_perk_code_while_typing(app, tmp_path):
+    from pathlib import Path
+    from igloo_app.ui.projects_dialog import ProjectsDialog
+    cfg = company.load(Path("/nonexistent"))
+    dim = cfg.field("project").dimension
+    fo = FormOptions(tags={dim: [Option("short", "IGV112"), Option("exact", "IGV1127")]})
+    store = Store.for_user(tmp_path, "u")
+    d = ProjectsDialog(cfg, fo, store, None)
+    d._new()
+    for n in range(1, len("IGV-1127 Monash") + 1):
+        d.name.setText("IGV-1127 Monash"[:n])
+        d._name_edited(d.name.text())
+    assert d.perk.currentData() == "exact"
+    d.perk.setCurrentIndex(d.perk.findData("short"))
+    d.perk.activated.emit(d.perk.currentIndex())   # user picks one: typing no longer overrides it
+    d._name_edited("IGV-1127 Monash!")
+    assert d.perk.currentData() == "short"
+    d.close()
