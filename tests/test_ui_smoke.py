@@ -71,3 +71,25 @@ def test_main_window_import_and_dropdowns(app, tmp_path):
     it = w.items[0]
     assert it.comment == "Lunch with client" and it.expense_date == "" and it.total_amount is None
     w.close()
+
+
+def test_reimported_unconfirmed_receipt_needs_check(app, tmp_path):
+    from igloo_app.models import ExpenseItem, Stage
+    from igloo_app.ui.main_window import MainWindow
+
+    class Svc:
+        def recent_open_draft_id(self):
+            return None
+
+    f = tmp_path / "r.png"
+    img = QImage(10, 10, QImage.Format.Format_RGB32)
+    img.fill(QColor("white"))
+    img.save(str(f))
+    store = Store.for_user(tmp_path, "u2")
+    from igloo_app.models import sha256_file
+    store.record(ExpenseItem(path=str(f), sha256=sha256_file(f)), Stage.AMBIGUOUS, "in flight")
+    store.delete_item(store.load_items()[0].id)
+    w = MainWindow(Svc(), store, company.load(tmp_path), Participant(email="me@x.com"), "Me", lambda: None)
+    w.add_paths([str(f)])
+    assert w.items[0].stage == Stage.AMBIGUOUS
+    w.close()

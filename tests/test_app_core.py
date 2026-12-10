@@ -334,3 +334,13 @@ def test_store_is_safe_across_threads(tmp_path):
     [t.start() for t in ts]
     [t.join() for t in ts]
     assert not errors and len(s.load_items()) == 40
+
+
+def test_submit_clears_old_error(env):
+    wf, svc, store, fo, item = env
+    wf.read_with_perk(item, fo)
+    item.comment = "x"
+    wf.save_to_perk(item, fo)
+    item.last_error = "Perk timed out"
+    wf.submit(item)
+    assert item.stage == Stage.SUBMITTED and item.last_error == ""

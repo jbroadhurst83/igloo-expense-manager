@@ -18,7 +18,7 @@ from igloo_perk.config import logs_dir
 from ..company import CompanyConfig
 from ..models import ExpenseItem, FormOptions, Participant, Stage, sha256_file
 from ..service import RECEIPT_TYPES, PerkService
-from ..store import Store
+from ..store import UNCONFIRMED, Store
 from ..validation import validate
 from ..workflow import DuplicateReceipt, Workflow
 from . import theme, worker
@@ -312,6 +312,8 @@ class MainWindow(QMainWindow):
             if existing:
                 dup_perk.append(os.path.basename(f))
                 it.perk_warnings.append(str(DuplicateReceipt(existing)))
+                if existing == UNCONFIRMED:
+                    it.stage = Stage.AMBIGUOUS   # back to "check in Perk": retry only after the user confirms
             if self.me:
                 it.participants = [self.me]
             self.items.append(it)

@@ -300,5 +300,6 @@ class Workflow:
     def submit(self, item: ExpenseItem) -> None:
         if item.stage != Stage.PARTICIPANTS_SAVED or item.dirty:
             raise PerkToolError("Save all fields and participants to Perk before submitting.")
+        item.last_error = ""
         self.svc.submit_expense(item.perk_expense_id)
         self.store.record(item, Stage.SUBMITTED, "submitted")
