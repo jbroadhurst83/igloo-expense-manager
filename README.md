@@ -113,4 +113,8 @@ Double-click `run-app.bat` (needs Python 3.10+ for now; the final release is a s
    (Edge, your normal Perk sign-in) and checks them via Perk's API. Nothing is submitted
    unless you press **Submit for approval** and confirm.
 
+**Projects** (Projects… button): add a trip such as "IGV-1127 Monash" with its travel dates. After Perk reads
+receipts, any dated inside those dates get that Perk project and the project name in the comment, and the file
+moves into a subfolder named after the project. Submitted receipts move into a `Submitted` subfolder.
+
 Design and field mapping: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

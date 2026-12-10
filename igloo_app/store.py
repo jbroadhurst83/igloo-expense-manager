@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS merchant_prefs (
 CREATE TABLE IF NOT EXISTS presets (id TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS colleagues (
     email TEXT PRIMARY KEY, name TEXT, user_id TEXT, uses INTEGER NOT NULL DEFAULT 0, last_used REAL);
+CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, data TEXT NOT NULL);
 """
 
@@ -163,6 +164,24 @@ class Store:
             d["participants"] = [Participant(**x) for x in d.get("participants", [])]
             out.append(Preset(**d))
         return sorted(out, key=lambda p: p.name.lower())
+
+    # -- travel projects ------------------------------------------------------
+    @_locked
+    def save_project(self, p) -> None:
+        from dataclasses import asdict
+        self.db.execute("INSERT OR REPLACE INTO projects (id, data) VALUES (?, ?)", (p.id, json.dumps(asdict(p))))
+        self.db.commit()
+
+    @_locked
+    def load_projects(self) -> list:
+        from .projects import Project
+        out = [Project.from_dict(json.loads(d)) for (d,) in self.db.execute("SELECT data FROM projects").fetchall()]
+        return sorted(out, key=lambda p: (p.start, p.name.lower()), reverse=True)
+
+    @_locked
+    def delete_project(self, project_id: str) -> None:
+        self.db.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+        self.db.commit()
 
     @_locked
     def delete_preset(self, preset_id: str) -> None:

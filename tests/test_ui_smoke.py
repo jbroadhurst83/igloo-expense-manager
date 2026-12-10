@@ -109,3 +109,35 @@ def test_landscape_receipt_previews_in_portrait(app, tmp_path):
     p._rotate()                               # user can still turn it
     pm = p.image.pixmap()
     assert pm.width() > pm.height()
+
+
+def test_projects_assign_and_file_receipts(app, tmp_path):
+    from pathlib import Path
+    from igloo_app.models import Stage
+    from igloo_app.projects import Project
+    from igloo_app.ui.main_window import MainWindow
+    from igloo_app.ui.projects_dialog import ProjectsDialog
+
+    class Svc:
+        def recent_open_draft_id(self):
+            return None
+
+    rec = tmp_path / "Receipts"
+    rec.mkdir()
+    img = QImage(60, 90, QImage.Format.Format_RGB32)
+    img.fill(QColor("white"))
+    img.save(str(rec / "taxi.png"))
+    store = Store.for_user(tmp_path, "u3")
+    w = MainWindow(Svc(), store, company.load(tmp_path), Participant(email="me@x.com"), "Me", lambda: None)
+    w.add_paths([str(rec)])
+    it = w.items[0]
+    it.stage, it.expense_date = Stage.READ_BY_PERK, "2026-11-02"
+    store.save_project(Project("IGV-1127 Monash", "2026-11-01", "2026-11-05"))
+    w.reload_projects()
+    assert it.project_id and Path(it.path).parent == rec / "IGV-1127 Monash"
+    assert it.comment.startswith("IGV-1127 Monash")
+    assert w.model.item(0, 5).text() == "IGV-1127 Monash"
+    d = ProjectsDialog(w.cfg, w.fo, store, w)
+    assert d.list.count() == 1
+    d.close()
+    w.close()

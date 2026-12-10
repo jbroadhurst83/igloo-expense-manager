@@ -18,6 +18,7 @@ from igloo_perk.config import logs_dir
 from ..company import CompanyConfig
 from ..models import ExpenseItem, FormOptions, Participant, Stage, sha256_file
 from ..service import RECEIPT_TYPES, PerkService
+from .. import projects
 from ..store import UNCONFIRMED, Store
 from ..validation import validate
 from ..workflow import DuplicateReceipt, Workflow
@@ -25,6 +26,7 @@ from . import theme, worker
 from .dialogs import FieldPicker, PresetsDialog, apply_values, preset_values, stale_preset_values
 from .form import ExpenseForm
 from .preview import ReceiptPreview
+from .projects_dialog import MOVE_KEY, ProjectsDialog
 
 log = logging.getLogger(__name__)
 
@@ -39,7 +41,7 @@ STAGE_TEXT = {
     Stage.AMBIGUOUS: "Check in Perk",
     Stage.ERROR: "Error",
 }
-COLS = ["", "Receipt", "Merchant", "Date", "Amount", "Status"]
+COLS = ["", "Receipt", "Merchant", "Date", "Amount", "Project", "Status"]
 
 
 def short_date(iso: str) -> str:
@@ -75,6 +77,7 @@ class MainWindow(QMainWindow):
         self.wf = Workflow(service, store, cfg, me=me, participants_writer=participants_writer)
         self.items: list[ExpenseItem] = store.load_items()
         self.fo: FormOptions | None = store.cached_form_options()
+        self.projects = store.load_projects()
         self.busy = False
         self.setWindowTitle("Igloo Expense Manager")
         self.resize(1440, 880)
@@ -85,6 +88,7 @@ class MainWindow(QMainWindow):
         self._build_body()
         self._refresh_table()
         self.form.set_options(self.fo)
+        self.form.set_projects(self.projects)
         self.refresh_options()
 
     # ------------------------------------------------------------------ layout
@@ -97,7 +101,7 @@ class MainWindow(QMainWindow):
             a.triggered.connect(fn)
             f.addAction(a)
         t = mb.addMenu("&Tools")
-        for text, fn in (("Project and trip presets…", self.presets), ("Refresh Perk dropdowns", self.refresh_options),
+        for text, fn in (("Projects (travel dates)…", self.edit_projects), ("Presets…", self.presets), ("Refresh Perk dropdowns", self.refresh_options),
                          ("Connection diagnostics", self.diagnostics)):
             a = QAction(text, self)
             a.triggered.connect(fn)
@@ -154,6 +158,7 @@ class MainWindow(QMainWindow):
         self.preview = ReceiptPreview()
         self.form = ExpenseForm(self.cfg, lambda: self.store)
         self.form.changed.connect(self._item_edited)
+        self.form.project_picked.connect(self._project_picked)
 
         split = QSplitter(Qt.Orientation.Horizontal)
         split.addWidget(self._panel(left, "Receipts"))
@@ -169,6 +174,9 @@ class MainWindow(QMainWindow):
         bl.addWidget(self.summary, 1)
         self.b_bulk = QPushButton("Bulk edit…")
         self.b_bulk.clicked.connect(self.bulk_edit)
+        self.b_projects = QPushButton("Projects…")
+        self.b_projects.setToolTip("Your trips: name and travel dates. Receipts in those dates are assigned automatically.")
+        self.b_projects.clicked.connect(self.edit_projects)
         self.b_preset = QPushButton("Presets…")
         self.b_preset.clicked.connect(self.presets)
         self.b_save_local = QPushButton("Save locally")
@@ -181,7 +189,7 @@ class MainWindow(QMainWindow):
         self.b_save.clicked.connect(self.save_to_perk)
         self.b_submit = QPushButton("Submit for approval…")
         self.b_submit.clicked.connect(self.submit)
-        for b in (self.b_bulk, self.b_preset, self.b_save_local, self.b_read, self.b_save, self.b_submit):
+        for b in (self.b_projects, self.b_bulk, self.b_preset, self.b_save_local, self.b_read, self.b_save, self.b_submit):
             bl.addWidget(b)
 
         # Brand bar: Igloo mark + product name, signed-in user on the right.
@@ -233,7 +241,7 @@ class MainWindow(QMainWindow):
                     theme.WARN if errs or it.perk_warnings else theme.MUTED))
             st.setForeground(QColor(colour))
             row = [chk, QStandardItem(it.file_name), QStandardItem(it.merchant), QStandardItem(short_date(it.expense_date)),
-                   QStandardItem(amount), st]
+                   QStandardItem(amount), QStandardItem(self._project_name(it.project_id)), st]
             for c in row[1:]:
                 c.setEditable(False)
             row[0].setData(it.id, Qt.ItemDataRole.UserRole)
@@ -242,6 +250,9 @@ class MainWindow(QMainWindow):
         if keep_row is not None and 0 <= keep_row < len(self.items):
             self.table.selectRow(keep_row)
         self._update_summary()
+
+    def _project_name(self, pid: str) -> str:
+        return next((p.name for p in self.projects if p.id == pid), "") if pid else ""
 
     def _check_changed(self, _item) -> None:
         if not getattr(self, "_filling", False):
@@ -310,12 +321,16 @@ class MainWindow(QMainWindow):
 
     def add_paths(self, paths: list[str]) -> None:
         files: list[str] = []
+        base: dict[str, str] = {}   # file -> folder it was imported from (project subfolders go there)
         for p in paths:
             if os.path.isdir(p):
                 for root, _, names in os.walk(p):
-                    files += [os.path.join(root, n) for n in sorted(names)]
+                    for n in sorted(names):
+                        files.append(os.path.join(root, n))
+                        base[files[-1]] = p
             else:
                 files.append(p)
+                base[p] = os.path.dirname(p)
         files = [f for f in files if os.path.splitext(f)[1].lower() in RECEIPT_TYPES]
         known = {it.sha256 for it in self.items}
         added, dup_local, dup_perk = 0, 0, []
@@ -327,7 +342,7 @@ class MainWindow(QMainWindow):
             if h in known:
                 dup_local += 1
                 continue
-            it = ExpenseItem(path=f, sha256=h)
+            it = ExpenseItem(path=f, sha256=h, base_dir=base.get(f, os.path.dirname(f)))
             existing = self.store.uploaded_expense_for(h)
             if existing:
                 dup_perk.append(os.path.basename(f))
@@ -393,6 +408,52 @@ class MainWindow(QMainWindow):
             self._refresh_table(self.table.currentIndex().row())
             self.form.load(self.form.item)
 
+    # ------------------------------------------------------------------ projects
+    def _moving(self) -> bool:
+        return bool(self.store.get(MOVE_KEY, True))
+
+    def _file_into(self, it: ExpenseItem, project) -> None:
+        if self._moving() and it.stage != Stage.SUBMITTED:
+            err = projects.file_into_project(it, project)
+            if err and err not in it.perk_warnings:
+                it.perk_warnings.append(err)
+
+    def _auto_project(self, it: ExpenseItem) -> None:
+        """After Perk has read a receipt: match its date to a project (runs in the worker)."""
+        p = projects.auto_assign(it, self.projects, self.cfg)
+        if p:
+            self._file_into(it, p)
+
+    def _project_picked(self, it: ExpenseItem, pid: str) -> None:
+        p = next((x for x in self.projects if x.id == pid), None)
+        if p:
+            projects.assign(it, p, self.cfg)
+            self._file_into(it, p)
+        else:
+            it.project_id = ""   # Perk values and file location stay as they are
+        self.store.save_item(it)
+        self._refresh_table(self.items.index(it))
+        self._select(self.items.index(it))
+
+    def edit_projects(self) -> None:
+        ProjectsDialog(self.cfg, self.fo, self.store, self).exec()
+        self.reload_projects()
+
+    def reload_projects(self) -> None:
+        """Re-read projects and assign any unassigned, already-read receipts by date."""
+        self.projects = self.store.load_projects()
+        self.form.set_projects(self.projects)
+        n = 0
+        for it in self.items:
+            if it.stage != Stage.SUBMITTED and projects.auto_assign(it, self.projects, self.cfg):
+                self._file_into(it, next(p for p in self.projects if p.id == it.project_id))
+                self.store.save_item(it)
+                n += 1
+        self._refresh_table(self.table.currentIndex().row())
+        self._select(self.table.currentIndex().row())
+        if n:
+            self.status.showMessage(f"Assigned {n} receipt(s) to projects by date.", 8000)
+
     def save_local(self) -> None:
         self.store.save_items(self.items)
         self.status.showMessage("Saved on this computer.", 4000)
@@ -417,7 +478,7 @@ class MainWindow(QMainWindow):
     def _set_busy(self, busy: bool, text: str = "") -> None:
         self.busy = busy
         # Nothing may change the receipts while Perk calls are running.
-        for w in (self.b_read, self.b_save, self.b_submit, self.b_bulk, self.b_preset, self.b_save_local, self.b_imp, self.b_dir,
+        for w in (self.b_read, self.b_save, self.b_submit, self.b_bulk, self.b_preset, self.b_projects, self.b_save_local, self.b_imp, self.b_dir,
                   self.b_rm, self.form, self.menuBar()):
             w.setEnabled(not busy)
         self.setAcceptDrops(not busy)
@@ -452,6 +513,7 @@ class MainWindow(QMainWindow):
             ok = sum(1 for _, err in res if not err)
             self._refresh_table(self.table.currentIndex().row())
             self.form.set_options(self.fo)   # first upload may have just loaded the dropdowns
+            self._select(self.table.currentIndex().row())   # files may have moved into project folders
             fails = [f"• {it.file_name}: {err}" for it, err in res if err]
             msg = f"{label}: {ok} of {len(res)} completed."
             if fails:
@@ -495,6 +557,7 @@ class MainWindow(QMainWindow):
                 self.fo = self.svc.form_options(it.perk_expense_id)
                 self.store.cache_form_options(self.fo)
                 self.wf.apply_defaults(it, self.fo)
+            self._auto_project(it)
             self.store.save_item(it)
 
         self._run_batch("Read Receipts", items, step)
@@ -521,7 +584,15 @@ class MainWindow(QMainWindow):
                                 f"Submit {len(items)} expense(s) to your approver? This can't be undone here.") \
                 != QMessageBox.StandardButton.Yes:
             return
-        self._run_batch("Submit", items, self.wf.submit)
+        def step(it):
+            self.wf.submit(it)
+            if self._moving():
+                err = projects.file_as_submitted(it)
+                if err:
+                    it.perk_warnings.append(err)
+            self.store.save_item(it)
+
+        self._run_batch("Submit", items, step)
 
     # ------------------------------------------------------------------ other screens
     def show_history(self) -> None:

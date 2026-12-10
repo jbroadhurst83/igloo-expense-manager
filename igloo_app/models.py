@@ -59,6 +59,8 @@ class ExpenseItem:
     last_error: str = ""
     dirty: bool = True           # local edits not yet saved to Perk
     rotation: int = 0
+    project_id: str = ""        # local travel project this receipt belongs to
+    base_dir: str = ""          # folder it was imported from (project subfolders go here)
     saved_tags: dict[str, str] = field(default_factory=dict)   # tags last confirmed saved in Perk
     saved_category_id: str = ""
     saved_cost_center_id: str = ""

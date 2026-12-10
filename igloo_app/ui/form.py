@@ -131,6 +131,7 @@ class ParticipantsEditor(QWidget):
 
 class ExpenseForm(QScrollArea):
     changed = Signal(object)   # ExpenseItem
+    project_picked = Signal(object, str)   # ExpenseItem, project id ("" = none)
 
     def __init__(self, cfg: CompanyConfig, store_getter):
         super().__init__()
@@ -173,6 +174,15 @@ class ExpenseForm(QScrollArea):
 
         def lab(t):
             return QLabel(t, objectName="FieldLabel")
+        # Travel project (local): picking one sets the Perk project + comment and files the receipt.
+        self.projects: list = []
+        self.project = QComboBox()
+        self.project.currentIndexChanged.connect(self._project_changed)
+        prow = QFormLayout()
+        prow.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        prow.addRow(lab("Project (from your travel dates)"), self.project)
+        outer.addLayout(prow)
+
         # Receipt details: Perk reads these itself, so they only appear (for checking) after it has.
         self.pending = QLabel(
             "Perk reads the merchant, date, amount and GST from the receipt when you press "
@@ -222,6 +232,28 @@ class ExpenseForm(QScrollArea):
         self.participants.changed.connect(self._edited)
         self.setEnabled(False)
 
+    def set_projects(self, projects: list) -> None:
+        self.projects = projects
+        self.load(self.item)
+
+    def _fill_projects(self, current: str) -> None:
+        self.project.blockSignals(True)
+        self.project.clear()
+        self.project.addItem("No project", "")
+        for p in self.projects:
+            self.project.addItem(p.name, p.id)
+        idx = self.project.findData(current) if current else 0
+        if current and idx < 0:
+            self.project.addItem("(deleted project)", current)
+            idx = self.project.count() - 1
+        self.project.setCurrentIndex(max(0, idx))
+        self.project.blockSignals(False)
+
+    def _project_changed(self, _i) -> None:
+        if self._loading or not self.item:
+            return
+        self.project_picked.emit(self.item, self.project.currentData() or "")
+
     def set_options(self, fo: FormOptions | None) -> None:
         self.fo = fo
         self.load(self.item)
@@ -236,6 +268,7 @@ class ExpenseForm(QScrollArea):
             self._loading = False
             return
         self.header.setText(item.file_name)
+        self._fill_projects(item.project_id)
         read = item.read_by_perk
         self.pending.setVisible(not read)
         self.receipt_box.setVisible(read)
