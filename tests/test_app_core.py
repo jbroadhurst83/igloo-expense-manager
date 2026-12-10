@@ -289,3 +289,28 @@ def test_changed_file_is_not_uploaded(env):
     with pytest.raises(PerkToolError, match="changed after it was imported"):
         wf.read_with_perk(item, fo)
     assert svc.calls == [] and item.stage == Stage.IMPORTED
+
+
+def test_participants_verified_with_perk_query_shape(env):
+    """Shape seen live from expenses_query_expenses: id may be empty, email and userId present."""
+    wf, svc, store, fo, item = env
+    wf.read_with_perk(item, fo)
+    item.comment = "x"
+    item.participants = [Participant(email="me@x.com"), Participant(email="peter@x.com", user_id="42")]
+
+    def writer(url, emails):
+        svc.expenses["E1"]["participants"] = [
+            {"id": "", "firstName": "Me", "email": "me@x.com", "isExternal": False, "userId": "1"},
+            {"id": "", "firstName": "Peter", "email": "", "isExternal": False, "userId": "42"}]
+    wf.participants_writer = writer
+    wf.save_to_perk(item, fo)
+    assert item.stage == Stage.PARTICIPANTS_SAVED, item.last_error
+
+
+def test_clearing_saved_category_is_flagged(env):
+    wf, svc, store, fo, item = env
+    wf.read_with_perk(item, fo)
+    item.comment = "x"
+    wf.save_to_perk(item, fo)
+    item.category_id = ""
+    assert any("Category is already set" in e for e in validate(item, fo, DEFAULT))

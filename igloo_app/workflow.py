@@ -223,6 +223,8 @@ class Workflow:
         self.svc.update_expense(item.perk_expense_id, patch)   # idempotent PATCH
         self.store.learn_category(item.merchant, item.category_id)
         item.saved_tags = dict(patch.get("tags") or {})
+        item.saved_category_id = patch.get("category_id", item.saved_category_id)
+        item.saved_cost_center_id = (patch.get("cost_center_items") or [{}])[0].get("id", item.saved_cost_center_id)
         # Edits made while the request was running were not in this PATCH: keep them unsaved.
         if self.build_patch(item) != patch or [p.email.lower() for p in item.participants] != people:
             self.store.record(item, Stage.FIELDS_SAVED, "update_expense ok; newer local edits pending")
@@ -238,14 +240,25 @@ class Workflow:
         me = (self.me.email.lower() if self.me else "")
         return [p for p in item.participants if p.email.lower() != me]
 
+    @staticmethod
+    def _key(email: str = "", user_id: str = "") -> str:
+        return email.lower() if email else (f"user:{user_id}" if user_id else "")
+
     def _remote_participants(self, item: ExpenseItem) -> set[str]:
+        """Participants Perk holds, keyed by email (as Perk's query returns it), else by user id."""
         exp = self.svc.get_expense(item.perk_expense_id) or {}
-        return {str(p.get("email", "")).lower() for p in exp.get("participants") or [] if p.get("email")}
+        keys = {self._key(str(p.get("email") or ""), str(p.get("userId") or "")) for p in exp.get("participants") or []}
+        keys.discard("")
+        # Also index known people by user id so either form matches.
+        for p in list(item.participants) + ([self.me] if self.me else []):
+            if p.user_id and f"user:{p.user_id}" in keys:
+                keys.add(p.email.lower())
+        return keys
 
     def _unwanted(self, item: ExpenseItem, remote: set[str]) -> list[str]:
-        me = self.me.email.lower() if self.me else ""
-        want = {p.email.lower() for p in item.participants}
-        return sorted(e for e in remote if e != me and e not in want)
+        mine = {self._key(self.me.email, ""), f"user:{self.me.user_id}"} if self.me else set()
+        want = {p.email.lower() for p in item.participants} | {f"user:{p.user_id}" for p in item.participants if p.user_id}
+        return sorted(remote - want - mine)
 
     def save_participants(self, item: ExpenseItem) -> None:
         extra = self.extra_participants(item)

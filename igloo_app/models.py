@@ -60,6 +60,8 @@ class ExpenseItem:
     dirty: bool = True           # local edits not yet saved to Perk
     rotation: int = 0
     saved_tags: dict[str, str] = field(default_factory=dict)   # tags last confirmed saved in Perk
+    saved_category_id: str = ""
+    saved_cost_center_id: str = ""
 
     @property
     def read_by_perk(self) -> bool:

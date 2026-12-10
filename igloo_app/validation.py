@@ -56,6 +56,10 @@ def validate(item: ExpenseItem, fo: FormOptions | None, cfg: CompanyConfig) -> l
             errs.append("Cost object is required.")
         elif fo and fo.cost_objects and not fo.name_of("cost_objects", item.cost_center_id):
             errs.append("Cost object is no longer available in Perk.")
+    if not item.category_id and item.saved_category_id:
+        errs.append("Category is already set in Perk and can't be cleared from here. Choose another, or clear it in Perk.")
+    if not item.cost_center_id and item.saved_cost_center_id:
+        errs.append("Cost object is already set in Perk and can't be cleared from here. Choose another, or clear it in Perk.")
     for tf in cfg.tag_fields:
         val = item.tags.get(tf.dimension, "")
         if tf.required and not val:
