@@ -22,7 +22,13 @@ tokens, codes and secrets redacted.
 
 ## Quick start (Windows)
 
-Needs Python 3.10 or newer (`py --version`). In this folder:
+Needs Python 3.10 or newer (`py --version`).
+
+**Easiest:** unzip, then double-click `run-probe.bat`. It sets itself up, opens
+your browser to sign in, writes the report, and opens the output folder. The
+window stays open at the end so you can read or copy any error.
+
+Or run individual steps from a Command Prompt in this folder:
 
 ```bat
 run-probe.bat discover          :: OAuth metadata, no sign-in
