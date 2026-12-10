@@ -16,6 +16,7 @@ from ..company import CompanyConfig
 from ..models import ExpenseItem, FormOptions, Option, Participant, Stage
 from ..store import Store
 from ..validation import validate
+from . import theme
 
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -159,6 +160,7 @@ class ExpenseForm(QScrollArea):
         self.merchant = QLineEdit()
         self.date = QDateEdit(calendarPopup=True)
         self.date.setDisplayFormat("d MMM yyyy")
+        theme.style_calendar(self.date.calendarWidget())
         self.amount = QDoubleSpinBox(decimals=2, maximum=1_000_000)
         self.currency = searchable(QComboBox())
         self.tax = QLabel("—", objectName="Help")

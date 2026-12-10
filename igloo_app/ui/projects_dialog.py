@@ -3,16 +3,17 @@ from __future__ import annotations
 
 import datetime as dt
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, QSize, Qt
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDateEdit, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout,
+    QListWidget, QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
 from ..company import CompanyConfig
 from ..models import FormOptions
 from ..projects import Project, guess_perk_project, problems
 from ..store import Store
+from . import theme
 from .form import fill_combo, searchable
 
 MOVE_KEY = "move_to_project_folders"
@@ -37,7 +38,8 @@ class ProjectsDialog(QDialog):
         self._loading = False
 
         # left: list
-        self.list = QListWidget()
+        self.list = QListWidget(objectName="CardList")
+        self.list.setSpacing(0)
         self.list.currentRowChanged.connect(self._select)
         b_new = QPushButton("New project", objectName="Primary")
         b_new.clicked.connect(self._new)
@@ -57,6 +59,7 @@ class ProjectsDialog(QDialog):
         self.end = QDateEdit(calendarPopup=True)
         for d in (self.start, self.end):
             d.setDisplayFormat("d MMM yyyy")
+            theme.style_calendar(d.calendarWidget())
         self.perk = searchable(QComboBox())
         self.comment = QLineEdit(placeholderText="Defaults to the project name")
         self.err = QLabel("", objectName="Error")
@@ -113,15 +116,27 @@ class ProjectsDialog(QDialog):
         tf = self.cfg.field("project")
         return (self.fo.tags.get(tf.dimension, []) if (self.fo and tf) else [])
 
+    def _perk_name(self, option_id: str) -> str:
+        return next((o.name for o in self._perk_options() if o.id == option_id), "") if option_id else ""
+
     def _reload(self, select_id: str = "") -> None:
         self.projects = self.store.load_projects()
         self.list.blockSignals(True)
         self.list.clear()
         row = 0
         for i, p in enumerate(self.projects):
-            it = QListWidgetItem(f"{p.name}\n{short_range(p)}")
+            it = QListWidgetItem()
             it.setData(Qt.ItemDataRole.UserRole, p.id)
+            card = QWidget()
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(12, 8, 12, 8)
+            cl.setSpacing(2)
+            cl.addWidget(QLabel(p.name, objectName="CardTitle"))
+            perk = self._perk_name(p.perk_project_id)
+            cl.addWidget(QLabel(short_range(p) + (f"  ·  Perk {perk}" if perk else ""), objectName="CardSub"))
+            it.setSizeHint(card.sizeHint() + QSize(0, 6))
             self.list.addItem(it)
+            self.list.setItemWidget(it, card)
             if p.id == select_id:
                 row = i
         self.list.blockSignals(False)

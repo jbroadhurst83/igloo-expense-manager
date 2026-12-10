@@ -97,6 +97,21 @@ QCalendarWidget QToolButton {{ color: white; background: transparent; border: no
 QCalendarWidget QToolButton:hover {{ background: {NAVY_2}; border-radius: 4px; }}
 QCalendarWidget QAbstractItemView {{ selection-background-color: {BLUE}; selection-color: white; outline: 0; }}
 
+QCalendarWidget QToolButton#qt_calendar_prevmonth {{ qproperty-icon: url({A}/chevron-left-white.svg); }}
+QCalendarWidget QToolButton#qt_calendar_nextmonth {{ qproperty-icon: url({A}/chevron-right-white.svg); }}
+QCalendarWidget QToolButton::menu-indicator {{ image: none; }}
+QCalendarWidget QSpinBox {{ background: {NAVY_2}; color: white; border: none; selection-background-color: {BLUE}; }}
+QCalendarWidget QAbstractItemView:enabled {{ color: {INK}; background: white; }}
+QCalendarWidget QAbstractItemView:disabled {{ color: #b5bcc4; }}
+
+/* Lists (projects, presets) */
+QListWidget#CardList {{ background: transparent; border: none; outline: 0; }}
+QListWidget#CardList::item {{ background: white; border: 1px solid {LINE}; border-radius: 8px; margin: 0 0 6px 0; }}
+QListWidget#CardList::item:hover {{ border-color: {BLUE_LIGHT}; }}
+QListWidget#CardList::item:selected {{ background: {BLUE_TINT}; border: 1px solid {BLUE}; }}
+QLabel#CardTitle {{ font-weight: 700; color: {NAVY}; background: transparent; }}
+QLabel#CardSub {{ color: {MUTED}; font-size: 9pt; background: transparent; }}
+
 /* Checkboxes */
 QCheckBox::indicator, QTableView::indicator {{ width: 16px; height: 16px; border: 1.5px solid #aab2bb;
     border-radius: 4px; background: white; }}
@@ -121,6 +136,25 @@ def apply(app) -> None:
     """Fusion base style so every control takes the brand styling instead of native Windows chrome."""
     app.setStyle("Fusion")
     app.setStyleSheet(QSS)
+
+
+def style_calendar(cal) -> None:
+    """Weekends in muted grey rather than Qt's default red; today in bold blue."""
+    from PySide6.QtCore import QDate, Qt
+    from PySide6.QtGui import QColor, QTextCharFormat
+    wk = QTextCharFormat()
+    wk.setForeground(QColor(MUTED))
+    for d in (Qt.DayOfWeek.Saturday, Qt.DayOfWeek.Sunday):
+        cal.setWeekdayTextFormat(d, wk)
+    hdr = QTextCharFormat()
+    hdr.setForeground(QColor(MUTED))
+    hdr.setFontWeight(600)
+    cal.setHeaderTextFormat(hdr)
+    today = QTextCharFormat()
+    today.setForeground(QColor(BLUE))
+    today.setFontWeight(700)
+    cal.setDateTextFormat(QDate.currentDate(), today)
+    cal.setVerticalHeaderFormat(cal.VerticalHeaderFormat.NoVerticalHeader)
 
 
 def logo_pixmap(height: int):
