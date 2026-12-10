@@ -1,0 +1,3 @@
+httpx>=0.27,<1
+keyring>=25
+cryptography>=42

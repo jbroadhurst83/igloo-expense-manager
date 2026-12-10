@@ -1,0 +1,38 @@
+import base64
+import hashlib
+import logging
+
+from igloo_perk.mcp_client import iter_sse
+from igloo_perk.oauth import _well_known_candidates, make_pkce
+from igloo_perk.redact import RedactingFormatter, redact
+
+
+def test_pkce_s256():
+    v, c = make_pkce()
+    assert 43 <= len(v) <= 128
+    assert c == base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
+
+
+def test_well_known_path_insertion():
+    assert _well_known_candidates("https://a.b/api/mcp/mcp", "oauth-protected-resource") == [
+        "https://a.b/.well-known/oauth-protected-resource/api/mcp/mcp",
+        "https://a.b/.well-known/oauth-protected-resource",
+    ]
+
+
+def test_redaction():
+    s = redact('Authorization: Bearer abc.def-123 {"access_token": "xyz", "refresh_token":"r1"} code=C1&state=s '
+               "{'client_secret': 'S3CR3T'} eyJhbGciOi.eyJzdWIi.sig")
+    for secret in ("abc.def-123", "xyz", "r1", "C1", "S3CR3T", "eyJhbGciOi"):
+        assert secret not in s
+    assert "state=s" in s
+
+
+def test_formatter_redacts_args():
+    rec = logging.LogRecord("x", logging.INFO, "", 0, "token %s", ("Bearer SECRET",), None)
+    assert "SECRET" not in RedactingFormatter("%(message)s").format(rec)
+
+
+def test_sse_parsing_multiline_and_comments():
+    lines = [": ping", "event: message", 'data: {"a":', "data: 1}", "", "data: notjson", "", 'data: {"b":2}']
+    assert list(iter_sse(iter(lines))) == [{"a": 1}, {"b": 2}]
