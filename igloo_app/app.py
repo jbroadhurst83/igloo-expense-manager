@@ -119,7 +119,7 @@ def main() -> int:
     setup_logging()
     app = QApplication(sys.argv)
     app.setApplicationName("Igloo Expense Manager")
-    app.setStyleSheet(theme.QSS)
+    theme.apply(app)
     app.setWindowIcon(theme.app_icon())
     ctl = Controller(app)
 

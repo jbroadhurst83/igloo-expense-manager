@@ -22,6 +22,7 @@ OK = "#1e7d45"
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 LOGO_WHITE = ASSETS / "igloo-logo-white.png"
+A = ASSETS.as_posix()   # QSS url() needs forward slashes, also on Windows
 FONT = '"Proxima Nova", "proxima-nova", "Segoe UI", sans-serif'
 
 QSS = f"""
@@ -65,10 +66,61 @@ QMenuBar::item {{ color: white; background: transparent; padding: 4px 10px; }}
 QMenuBar::item:selected {{ background: {NAVY_2}; border-radius: 4px; }}
 QMenu {{ background: white; border: 1px solid {LINE}; }}
 QMenu::item:selected {{ background: {BLUE_TINT}; color: {INK}; }}
-QScrollBar:vertical {{ background: transparent; width: 10px; }}
-QScrollBar::handle:vertical {{ background: #c9ced4; border-radius: 5px; min-height: 30px; }}
-QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+/* Dropdowns: flat field, navy chevron, branded popup list */
+QComboBox {{ padding-right: 28px; combobox-popup: 0; }}
+QComboBox:hover, QDateEdit:hover, QDoubleSpinBox:hover {{ border-color: {BLUE_LIGHT}; }}
+QComboBox:on {{ border-color: {BLUE}; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }}
+QComboBox::drop-down, QDateEdit::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right;
+    width: 26px; border: none; background: transparent; }}
+QComboBox::down-arrow, QDateEdit::down-arrow {{ image: url({A}/chevron-down.svg); width: 12px; height: 12px; }}
+QComboBox::down-arrow:disabled, QDateEdit::down-arrow:disabled {{ image: url({A}/chevron-down-disabled.svg); }}
+QComboBox QAbstractItemView, QListView#ComboPopup, QCompleter QAbstractItemView {{
+    background: white; border: 1px solid {BLUE}; border-top: none; outline: 0; padding: 4px;
+    selection-background-color: {BLUE_TINT}; selection-color: {INK}; }}
+QComboBox QAbstractItemView::item {{ min-height: 28px; padding: 0 8px; border-radius: 4px; }}
+QComboBox QAbstractItemView::item:hover, QComboBox QAbstractItemView::item:selected {{
+    background: {BLUE_TINT}; color: {INK}; }}
+
+/* Number box: chevrons instead of Windows spin arrows */
+QDoubleSpinBox {{ padding-right: 24px; }}
+QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{ subcontrol-origin: border; width: 22px; border: none;
+    background: transparent; }}
+QDoubleSpinBox::up-button {{ subcontrol-position: top right; margin-top: 3px; }}
+QDoubleSpinBox::down-button {{ subcontrol-position: bottom right; margin-bottom: 3px; }}
+QDoubleSpinBox::up-arrow {{ image: url({A}/chevron-up.svg); width: 10px; height: 10px; }}
+QDoubleSpinBox::down-arrow {{ image: url({A}/chevron-down.svg); width: 10px; height: 10px; }}
+QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {{ background: {BLUE_TINT}; border-radius: 4px; }}
+
+/* Calendar popup */
+QCalendarWidget QWidget#qt_calendar_navigationbar {{ background: {NAVY}; }}
+QCalendarWidget QToolButton {{ color: white; background: transparent; border: none; padding: 4px 8px; font-weight: 600; }}
+QCalendarWidget QToolButton:hover {{ background: {NAVY_2}; border-radius: 4px; }}
+QCalendarWidget QAbstractItemView {{ selection-background-color: {BLUE}; selection-color: white; outline: 0; }}
+
+/* Checkboxes */
+QCheckBox::indicator, QTableView::indicator {{ width: 16px; height: 16px; border: 1.5px solid #aab2bb;
+    border-radius: 4px; background: white; }}
+QCheckBox::indicator:hover, QTableView::indicator:hover {{ border-color: {BLUE}; }}
+QCheckBox::indicator:checked, QTableView::indicator:checked {{ background: {BLUE}; border-color: {BLUE};
+    image: url({A}/check.svg); }}
+
+/* Slim scroll bars: no arrows, rounded thumb that darkens on hover */
+QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
+QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
+QScrollBar::handle:vertical {{ background: #cdd3da; border-radius: 3px; min-height: 32px; margin: 0 1px; }}
+QScrollBar::handle:horizontal {{ background: #cdd3da; border-radius: 3px; min-width: 32px; margin: 1px 0; }}
+QScrollBar::handle:hover {{ background: {BLUE_LIGHT}; }}
+QScrollBar::handle:pressed {{ background: {BLUE}; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; border: none; background: none; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
+QAbstractScrollArea::corner {{ background: transparent; }}
 """
+
+
+def apply(app) -> None:
+    """Fusion base style so every control takes the brand styling instead of native Windows chrome."""
+    app.setStyle("Fusion")
+    app.setStyleSheet(QSS)
 
 
 def logo_pixmap(height: int):
