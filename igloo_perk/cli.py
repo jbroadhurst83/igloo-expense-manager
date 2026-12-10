@@ -293,6 +293,21 @@ def cmd_trial_upload(args) -> int:
     return 0
 
 
+def cmd_participants_probe(args) -> int:
+    """Read-only: inspect the Perk web form's Participants picker."""
+    try:
+        from . import web_probe
+    except ImportError:
+        print("Playwright is not installed. Run participants-probe.bat, which installs it.", file=sys.stderr)
+        return 2
+    url = args.expense_url or f"https://app.perk.com/expenses/{args.expense_id}"
+    out = _out_dir(args)
+    print("Opening the expense in a separate Edge window. Nothing will be selected or saved.")
+    res = web_probe.run(url, args.search, out)
+    print(f"\nDone. Send Claude the folder: {out.resolve()}")
+    return 0 if res.get("steps") and res["steps"][-1]["step"].startswith("closed") else 1
+
+
 def cmd_logout(args) -> int:
     existed = PerkSession(args.server).logout()
     print("Signed out and removed stored tokens." if existed else "No stored session.")
@@ -340,6 +355,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--comment")
     s.add_argument("--tag", action="append", help="dimensionId=optionId (repeatable)")
     s.set_defaults(fn=cmd_trial_upload)
+
+    s = sub.add_parser("participants-probe", help="read-only look at the Perk web Participants picker")
+    s.add_argument("--expense-id", default="Xajv4xQhAb")
+    s.add_argument("--expense-url")
+    s.add_argument("--search", default="", help="text to type into the picker, e.g. a colleague's surname")
+    s.set_defaults(fn=cmd_participants_probe)
 
     sub.add_parser("logout", help="remove stored tokens").set_defaults(fn=cmd_logout)
     return p

@@ -62,6 +62,13 @@ expense, waits for Perk to read it, sets the Payment method tag to Company
 Credit Card and a test comment, and writes `trial-log.json`. It never submits.
 Perk MCP has no delete tool, so delete the test draft in the Perk web app.
 
+## Participants probe (read-only)
+
+`participants-probe.bat` opens the test draft in a separate Edge window with its
+own profile (sign in once, normally). It inspects the Participants picker, types
+your search text, records the suggestions, and closes without selecting or
+saving. Needs `playwright` (installed by the .bat; uses your installed Edge).
+
 ## The output folder contains company data
 
 `perk-probe-output` holds your categories, cost objects, cards and recent

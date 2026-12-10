@@ -65,6 +65,10 @@ Form options were loaded for an existing draft (`n1GbfprTQn`).
 | Draft / submit | Create and upload give status 0 (draft); `expenses_submit_expense` separate | Yes |
 | Delete | No delete tool | **No** |
 
+Perk form labels (from Jesse's screenshot): `781667f6…` = **"Expense Type - Company Card used?"**,
+`be2245cb…` = **"Non-project Travel"**, `0fed325f…` = **"Project Name"**. Required (*): Participants, Category,
+Cost object, Comments.
+
 Tag dimension *labels* are not returned, only ids: the app needs a small mapping of dimension id → label (company setting, not options).
 
 ## Live write trial (2026-12-10, approved by Jesse)
@@ -80,9 +84,8 @@ One receipt (JPG) uploaded with `trial-upload.bat`. Result: **end-to-end success
 
 ## Open questions
 
-1. Labels of the three tag dimensions in the Perk form (assumed: Payment method, Expense type, Project).
 2. Category catalog: full list or filtered? Check on a fresh draft during the trial.
-3. Participants: not writable and no directory. Options: Perk web UI per expense (app opens `expenseUrl`), Playwright for that field only, or ask Perk to add it.
+3. Participants: Jesse wants them set in-app. MCP can't, so Option D: Playwright drives only the Participants picker on the Perk web form. `participants-probe` (read-only) checks feasibility. Also request the field from Perk (`feedback_get_feedback_link`).
 
 ## Next steps
 
