@@ -70,11 +70,19 @@ def guess_perk_project(name: str, fo: Optional[FormOptions], cfg: CompanyConfig)
     opts = fo.tags.get(tf.dimension, [])
     tokens = [_norm(t) for t in re.split(r"[\s,/]+", name) if _norm(t)]
     joined = _norm(name)
+    for o in opts:   # an exact code ("IGV-1127" -> "IGV1127") always wins
+        if _norm(o.name) and _norm(o.name) in tokens:
+            return o.id
+    # Otherwise the longest code the name starts with, ending at a boundary:
+    # "IGV1127MONASH" matches IGV1127, never IGV112.
+    best, best_len = "", 0
     for o in opts:
         on = _norm(o.name)
-        if on and (on in tokens or joined.startswith(on)):
-            return o.id
-    return ""
+        if on and joined.startswith(on) and len(on) > best_len:
+            nxt = joined[len(on):len(on) + 1]
+            if not (nxt.isdigit() and on[-1].isdigit()):
+                best, best_len = o.id, len(on)
+    return best
 
 
 def matches(projects: list[Project], iso_date: str) -> list[Project]:

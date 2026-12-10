@@ -23,6 +23,15 @@ def test_guess_perk_project_from_name():
     assert guess_perk_project("Sydney office", FO, DEFAULT) == ""
 
 
+def test_guess_prefers_exact_code_over_shorter_prefix():
+    from igloo_app.models import FormOptions, Option
+    fo = FormOptions(tags={PROJ_DIM: [Option("short", "IGV112"), Option("exact", "IGV1127")]})
+    assert guess_perk_project("IGV-1127 Monash", fo, DEFAULT) == "exact"
+    assert guess_perk_project("IGV1127Monash", fo, DEFAULT) == "exact"
+    only_short = FormOptions(tags={PROJ_DIM: [Option("short", "IGV112")]})
+    assert guess_perk_project("IGV-1127 Monash", only_short, DEFAULT) == ""
+
+
 def test_auto_assign_by_date_sets_tag_and_comment(tmp_path):
     p = Project("IGV-1127 Monash", "2026-11-01", "2026-11-05", perk_project_id="o2")
     it = read_item(tmp_path)
