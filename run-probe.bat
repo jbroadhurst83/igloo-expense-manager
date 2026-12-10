@@ -29,9 +29,13 @@ if errorlevel 1 goto :fail
 goto :end
 
 :guided
-echo Step 1 of 2: signing in to Perk. Your browser will open; sign in as normal.
+echo Step 1 of 2: checking your Perk sign-in.
 echo.
-".venv\Scripts\python.exe" -m igloo_perk login || goto :fail
+".venv\Scripts\python.exe" -m igloo_perk whoami 2>nul
+if errorlevel 1 (
+  echo Not signed in yet. Your browser will open; sign in to Perk as normal.
+  ".venv\Scripts\python.exe" -m igloo_perk login || goto :fail
+)
 echo.
 echo Step 2 of 2: reading what Perk exposes (read-only, nothing is created).
 echo.

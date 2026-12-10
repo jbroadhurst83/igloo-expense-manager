@@ -183,13 +183,18 @@ class McpClient:
 
 
 def tool_result_payload(result: dict[str, Any]) -> Any:
-    """Best-effort decode of a tools/call result into data."""
+    """Best-effort decode of a tools/call result into data.
+
+    Perk wraps results in untrusted-data marker text parts, so take
+    structuredContent when present, else the first text part that is JSON.
+    """
     if result.get("structuredContent") is not None:
         return result["structuredContent"]
     texts = [c.get("text", "") for c in result.get("content", []) if c.get("type") == "text"]
-    if len(texts) == 1:
-        try:
-            return json.loads(texts[0])
-        except ValueError:
-            return texts[0]
-    return result.get("content")
+    for t in texts:
+        if t.lstrip().startswith(("{", "[")):
+            try:
+                return json.loads(t)
+            except ValueError:
+                pass
+    return texts[0] if len(texts) == 1 else result.get("content")

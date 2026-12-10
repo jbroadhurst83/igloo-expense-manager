@@ -6,6 +6,7 @@ or upload anything.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import sys
@@ -35,6 +36,19 @@ def _dump(path: Path, data: Any) -> None:
 
 def _print(data: Any) -> None:
     print(json.dumps(data, indent=2, ensure_ascii=False, default=str))
+
+
+def _pick_expense_id(expenses: Any) -> str | None:
+    """An id from the user's own expenses, preferring open drafts (status 0/1)."""
+    if isinstance(expenses, dict):
+        expenses = expenses.get("expenses") or expenses.get("items") or []
+    if not isinstance(expenses, list):
+        return None
+    rows = [e for e in expenses if isinstance(e, dict) and e.get("id")]
+    drafts = [e for e in rows if e.get("status") in (0, 1)] or rows
+    if not drafts:
+        return None
+    return max(drafts, key=lambda e: str(e.get("expenseDate", "")))["id"]
 
 
 def _user_label(payload: Any) -> str:
@@ -169,40 +183,51 @@ def cmd_report(args) -> int:
         by_name = {t["name"]: t for t in tools}
         _dump(out / "tools.json", tools)
 
-        plan: list[tuple[str, dict]] = [
-            ("identity_get_current_user", {}),
-            ("expenses_get_expense_form_options", {}),
-            ("transactions_list_available_cards", {}),
-            ("expenses_query_expenses", {}),
-            ("transactions_list_pending", {}),
-        ]
-        if args.search_users:
-            plan.append(("identity_search_users", json.loads(args.search_users)))
-        for extra in args.form_options_args or []:
-            plan.append(("expenses_get_expense_form_options", json.loads(extra)))
-
-        for name, arguments in plan:
+        def run(name: str, arguments: dict) -> Any:
             entry: dict[str, Any] = {"tool": name, "args": arguments}
             calls.append(entry)
             tool = by_name.get(name)
             if not tool:
                 entry.update(status="not available")
-                continue
+                return None
             missing = [r for r in cap.required_args(tool) if r not in arguments]
             if missing:
                 entry.update(status="skipped", note=f"needs {missing}; see tools.json and pass them explicitly")
-                continue
+                return None
             try:
                 res = client.call_tool(name, arguments)
             except McpError as e:
                 entry.update(status="failed", note=str(e))
-                continue
-            suffix = "" if not arguments else "-" + str(abs(hash(json.dumps(arguments, sort_keys=True))) % 10000)
+                return None
+            suffix = "" if not arguments else "-" + hashlib.sha1(json.dumps(arguments, sort_keys=True).encode()).hexdigest()[:6]
             _dump(out / f"{name}{suffix}.json", res)
             entry.update(status="error" if res.get("isError") else "ok", note=f"→ {name}{suffix}.json")
-            if name == "identity_get_current_user" and not res.get("isError"):
-                user = _user_label(tool_result_payload(res))
-                ps.set_user_label(user)
+            return None if res.get("isError") else tool_result_payload(res)
+
+        me = run("identity_get_current_user", {})
+        if me is not None:
+            user = _user_label(me)
+            ps.set_user_label(user)
+        run("transactions_list_available_cards", {})
+        run("transactions_list_pending", {})
+        expenses = run("expenses_query_expenses", {"limit": 100})
+        sample_id = _pick_expense_id(expenses)
+        if sample_id:
+            # Form options are per expense; use one of the user's own open expenses (read-only).
+            run("expenses_get_expense_form_options", {"expense_id": sample_id, "include_cards": True})
+            run("expenses_get_expense_form_options", {
+                "expense_id": sample_id,
+                "fields": ["participants", "customFields", "paymentMethods", "tags", "vatRates", "currencies"],
+            })
+        else:
+            calls.append({"tool": "expenses_get_expense_form_options", "status": "skipped",
+                          "note": "no existing expense to load options for"})
+        if isinstance(me, dict) and me.get("last_name"):
+            run("identity_search_users", {"filter_text": me["last_name"], "limit": 5})
+        if args.search_users:
+            run("identity_search_users", json.loads(args.search_users))
+        for extra in args.form_options_args or []:
+            run("expenses_get_expense_form_options", json.loads(extra))
     finally:
         client.close()
 

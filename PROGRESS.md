@@ -3,8 +3,8 @@
 ## Status (2026-12-10)
 
 Phase 1, integration feasibility. Research done; sign-in and discovery utility
-built and tested offline. Live OAuth discovery and redirect checks passed against
-production Perk (no sign-in). **Waiting on a live sign-in and report run.**
+built, and live sign-in plus read-only discovery confirmed on Jesse's account.
+**Option B confirmed for everything except participants.**
 
 ## Live checks against mcp.perk.com (2026-12-10, no account used)
 
@@ -44,20 +44,35 @@ production Perk (no sign-in). **Waiting on a live sign-in and report run.**
 - **Loopback redirect** on `http://127.0.0.1:<port>/callback` (RFC 8252). Override with `--redirect-uri` if Perk only allows specific ones.
 - **Read-only allowlist** in the probe; write tools cannot be called from it.
 
-## Open questions (need a live account)
+## Live results from Jesse's account (2026-12-10, read-only)
 
-1. Participants: not mentioned anywhere in the docs; `expenses_update_expense` lists memo, category, cost object and trip only.
-2. Expense type: create supports receipt / mileage / per diem; is Igloo's "Expense type" that, or a custom field or tag?
-3. Cost object vs "cost centers" in form options: same thing?
-4. Company Card: form options return payment methods and cards; how create accepts them.
-5. Drafts: create and submit are separate tools, so created expenses are probably unsubmitted, but unconfirmed.
-6. Receipt recognition: does create-from-receipt run Perk's OCR?
-7. Employee directory: `identity_search_users` is described as admin-oriented; may be refused for normal employees.
-8. Receipt formats accepted by the signed-URL upload (PDF, JPG, PNG, HEIC?).
+Sign-in worked end to end on Windows. Role `traveler`; 19 tools visible, including all expense write tools.
+
+| Igloo field | How Perk MCP represents it | Settable via MCP? |
+|---|---|---|
+| Receipt | `expenses_receipt_upload` (no `expense_id`) creates a new draft expense from the file; Perk OCR fills merchant, amount, date, tax. Signed-URL PUT to Google storage; base64 fallback up to 5 MB. JPEG/PNG/HEIC/HEIF/WEBP/PDF, 10 MB max. | Yes |
+| Merchant, date, amount, currency | `merchant`, `expense_date`, `total_amount`, `currency` | Yes (create and update) |
+| Tax | `taxItems` (e.g. rate AUSR 10%) from OCR only | Read only; comes from Perk OCR |
+| Category | `category_id` (e.g. "Project - Breakfast") | Yes |
+| Cost object | `cost_center_items` [{id, pctWeight}] (e.g. "Project Delivery", "IT") | Yes |
+| Comment | `comment` | Yes |
+| "Company Card" | **Not** Perk's `payment_method`: all 100 recent expenses are `paidPrivately`, and "Company Credit Card" appears as a **tag** (52/100). No Perk-issued cards on the account. | Yes, via `tags` {dimensionId: optionId}, pending dimension names |
+| Project code / Yes-No field | Also tags (e.g. "MK153 Integrate 2026", "Yes"/"No") | Yes, via `tags` |
+| Expense type | Not a native field. Likely a tag dimension or custom field; confirm from form options. | Probably, via `tags` |
+| Participants | Every expense has `participants: [{id, isExternal}]` (defaults to submitter). Form options can list participants. **No participants argument on create or update.** | **No** |
+| Drafts | Create and receipt upload both produce drafts (status 0); submit is a separate tool. | Yes |
+| Employee directory | `identity_search_users` visible to a traveler; result pending. | TBC |
+
+## Open questions
+
+1. Tag dimension names and custom fields: which tag is "Payment method", "Expense type", project? (Report v2 loads form options from an existing draft.)
+2. Participants: not writable via MCP. Options: ask Perk to expose it on `expenses_update_expense`, or set it via Playwright for that one field (Option D), or leave participants to the Perk web UI.
+3. Does the employee directory search work for a traveler?
+4. Can the corporate network PUT to Google storage for signed-URL uploads?
 
 ## Next steps
 
-1. Jesse runs `login` then `report` on Windows and shares `REPORT.md` and `tools.json`.
+1. Jesse re-runs the report (v2) to capture form options, tag dimensions and directory search.
 2. Map Igloo's five company fields to real schema fields; decide B vs D.
 3. With Jesse's explicit approval, create one test expense (sandbox if Perk provides one), upload a receipt, confirm it stays a draft, then delete or edit it.
 4. Then Phase 2: PySide6 app on top of `igloo_perk`.
