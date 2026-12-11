@@ -9,7 +9,6 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -18,7 +17,6 @@ import * as ImagePicker from 'expo-image-picker';
 import { useNetworkState } from 'expo-network';
 import { Profile, signIn, signOut, storedProfile } from './src/auth';
 import { config, isConfigured } from './src/config';
-import { cleanFolder } from './src/graph';
 import { Receipt } from './src/queue';
 import { colors, radius } from './src/theme';
 import { useReceipts } from './src/useReceipts';
@@ -72,14 +70,14 @@ function SignInScreen({ onSignedIn, note }: { onSignedIn: (p: Profile) => void; 
         <Image source={logo} style={styles.heroLogo} resizeMode="contain" />
         <Text style={styles.heroTitle}>Igloo Receipts</Text>
         <Text style={styles.heroText}>
-          Photograph a receipt and it goes straight to your OneDrive, ready for Igloo Expense Manager on your laptop.
+          Photograph a receipt and it goes straight to your Dropbox, ready for Igloo Expense Manager on your laptop.
         </Text>
         {note ? <Text style={styles.heroNote}>{note}</Text> : null}
         {isConfigured() ? (
-          busy ? <ActivityIndicator color={colors.white} /> : <Pill label="Sign in with Microsoft" kind="light" big onPress={go} />
+          busy ? <ActivityIndicator color={colors.white} /> : <Pill label="Sign in with Dropbox" kind="light" big onPress={go} />
         ) : (
           <Text style={styles.heroError}>
-            This build has no Microsoft app ID yet. Set EXPO_PUBLIC_MS_CLIENT_ID (see mobile/README.md).
+            This build has no Dropbox app key yet. Set EXPO_PUBLIC_DROPBOX_APP_KEY (see mobile/README.md).
           </Text>
         )}
         {error ? <Text style={styles.heroError}>{error}</Text> : null}
@@ -91,7 +89,7 @@ function SignInScreen({ onSignedIn, note }: { onSignedIn: (p: Profile) => void; 
 const STATUS: Record<Receipt['status'], { label: string; color: string }> = {
   waiting: { label: 'Waiting', color: colors.warn },
   uploading: { label: 'Uploading…', color: colors.blue },
-  uploaded: { label: 'In OneDrive', color: colors.ok },
+  uploaded: { label: 'In Dropbox', color: colors.ok },
   failed: { label: 'Not uploaded', color: colors.error },
 };
 
@@ -125,48 +123,29 @@ function ReceiptRow({ r, onRetry, onRemove }: { r: Receipt; onRetry: () => void;
   );
 }
 
-function Settings({ visible, onClose, profile, folder, onFolder, onSignOut, pending }: {
-  visible: boolean; onClose: () => void; profile: Profile; folder: string; onFolder: (f: string) => void;
-  onSignOut: () => void; pending: number;
+function Settings({ visible, onClose, profile, onSignOut, pending }: {
+  visible: boolean; onClose: () => void; profile: Profile; onSignOut: () => void; pending: number;
 }) {
-  const [text, setText] = useState(folder);
-  const [error, setError] = useState('');
-  useEffect(() => { setText(folder); setError(''); }, [folder, visible]);
-  const saveFolder = () => {
-    const f = cleanFolder(text);
-    if (!f) return setError('Use a folder name without " * : < > ? | \\');
-    onFolder(f);
-    onClose();
-  };
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.sheetBackdrop}>
         <View style={styles.sheet}>
-          <Text style={styles.section}>Account</Text>
+          <Text style={styles.section}>Dropbox account</Text>
           <Text style={styles.sheetName}>{profile.name || 'Signed in'}</Text>
           {profile.email ? <Text style={styles.muted}>{profile.email}</Text> : null}
-          <Text style={[styles.section, { marginTop: 20 }]}>OneDrive folder</Text>
-          <TextInput
-            value={text}
-            onChangeText={setText}
-            style={styles.input}
-            autoCapitalize="words"
-            autoCorrect={false}
-            accessibilityLabel="OneDrive folder"
-          />
+          <Text style={[styles.section, { marginTop: 20 }]}>Where receipts go</Text>
+          <Text style={[styles.sheetName, { fontSize: 15 }]}>Dropbox › Apps › {config.appName}</Text>
           <Text style={styles.help}>
-            Photos are saved to this folder in your OneDrive. In Igloo Expense Manager on your laptop, choose the same
-            folder under Tools › Phone receipts folder.
+            Dropbox syncs this folder to your laptop. Igloo Expense Manager picks new receipts up from it
+            automatically (Tools › Phone receipts folder).
           </Text>
-          {error ? <Text style={styles.rowError}>{error}</Text> : null}
           <View style={styles.sheetButtons}>
             <Pill label="Sign out" kind="secondary" onPress={() => {
               const extra = pending ? `\n\n${pending} receipt(s) not uploaded yet will be deleted from this phone.` : '';
-              confirm('Sign out', `Sign out of Microsoft on this phone?${extra}`, 'Sign out', onSignOut);
+              confirm('Sign out', `Sign out of Dropbox on this phone?${extra}`, 'Sign out', onSignOut);
             }} />
             <View style={{ flex: 1 }} />
-            <Pill label="Cancel" kind="link" onPress={onClose} />
-            <Pill label="Save" onPress={saveFolder} />
+            <Pill label="Close" onPress={onClose} />
           </View>
         </View>
       </View>
@@ -177,7 +156,7 @@ function Settings({ visible, onClose, profile, folder, onFolder, onSignOut, pend
 function MainScreen({ profile, onSignedOut, onSessionExpired }: {
   profile: Profile; onSignedOut: () => void; onSessionExpired: () => void;
 }) {
-  const q = useReceipts(profile.email.toLowerCase() || profile.name, config.defaultFolder, onSessionExpired);
+  const q = useReceipts(profile.email.toLowerCase() || profile.name, onSessionExpired);
   const net = useNetworkState();
   const [settings, setSettings] = useState(false);
   const [working, setWorking] = useState(false);
@@ -235,7 +214,7 @@ function MainScreen({ profile, onSignedOut, onSessionExpired }: {
               <Pill label="Take a Photo" big onPress={() => capture(false)} disabled={working} />
               <Pill label="Choose from Photos" kind="secondary" onPress={() => capture(true)} disabled={working} />
               <Text style={styles.dest}>
-                Saving to <Text style={{ fontWeight: '700', color: colors.navy }}>OneDrive › {q.folder}</Text>
+                Saving to <Text style={{ fontWeight: '700', color: colors.navy }}>Dropbox › Apps › {config.appName}</Text>
               </Text>
               {working ? <ActivityIndicator color={colors.blue} /> : null}
             </View>
@@ -273,8 +252,6 @@ function MainScreen({ profile, onSignedOut, onSessionExpired }: {
         visible={settings}
         onClose={() => setSettings(false)}
         profile={profile}
-        folder={q.folder}
-        onFolder={q.setFolder}
         pending={q.pending}
         onSignOut={async () => {
           setSettings(false);
@@ -295,7 +272,7 @@ export default function App() {
   }, []);
 
   const expired = useCallback(
-    () => setState({ loading: false, profile: null, note: 'Your Microsoft sign-in has expired. Sign in again to upload waiting receipts.' }),
+    () => setState({ loading: false, profile: null, note: 'Your Dropbox sign-in has expired. Sign in again to upload waiting receipts.' }),
     [],
   );
 

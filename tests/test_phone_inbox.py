@@ -1,4 +1,4 @@
-"""Phone receipts folder (OneDrive) pickup."""
+"""Phone receipts folder (Dropbox) pickup."""
 import os
 import time
 
@@ -16,20 +16,31 @@ def _file(path, data=b"x", age=60):
     return path
 
 
-def test_onedrive_roots_prefers_work_account(tmp_path):
-    work, personal = tmp_path / "OneDrive - Igloo", tmp_path / "OneDrive"
-    work.mkdir(), personal.mkdir()
-    env = {"OneDrive": str(personal), "OneDriveCommercial": str(work), "OneDriveConsumer": str(tmp_path / "missing")}
-    assert phone_inbox.onedrive_roots(env) == [work, personal]
-    assert phone_inbox.default_folder(env) is None          # folder appears after the phone's first upload
-    (personal / "Igloo Receipts").mkdir()
-    assert phone_inbox.default_folder(env) == personal / "Igloo Receipts"
+def test_dropbox_roots_from_info_json(tmp_path):
+    import json
+    biz, personal = tmp_path / "Dropbox (Igloo)", tmp_path / "Dropbox"
+    biz.mkdir(), personal.mkdir()
+    local = tmp_path / "Local"
+    (local / "Dropbox").mkdir(parents=True)
+    (local / "Dropbox" / "info.json").write_text(json.dumps(
+        {"personal": {"path": str(personal)}, "business": {"path": str(biz)}}))
+    env = {"LOCALAPPDATA": str(local), "USERPROFILE": str(tmp_path / "home")}
+    assert phone_inbox.dropbox_roots(env) == [biz, personal]
+    assert phone_inbox.default_folder(env) is None          # appears once the phone app connects
+    (personal / "Apps" / "Igloo Receipts").mkdir(parents=True)
+    assert phone_inbox.default_folder(env) == personal / "Apps" / "Igloo Receipts"
+
+
+def test_dropbox_roots_fallback_to_home(tmp_path):
+    (tmp_path / "Dropbox").mkdir()
+    assert phone_inbox.dropbox_roots({"USERPROFILE": str(tmp_path)}) == [tmp_path / "Dropbox"]
+    assert phone_inbox.dropbox_roots({"USERPROFILE": str(tmp_path / "none")}) == []
 
 
 def test_scan_top_level_new_settled_receipts_only(tmp_path):
     a = _file(tmp_path / "receipt-20261211-090000.jpg", age=120)
     b = _file(tmp_path / "receipt-20261211-100000.jpg", age=60)
-    _file(tmp_path / "syncing.jpg", age=1)                  # OneDrive still writing
+    _file(tmp_path / "syncing.jpg", age=1)                  # Dropbox still writing
     _file(tmp_path / "empty.jpg", data=b"", age=60)
     _file(tmp_path / "notes.txt", age=60)
     _file(tmp_path / ".hidden.jpg", age=60)
@@ -61,7 +72,7 @@ def test_main_window_imports_from_phone_folder(tmp_path):
         def recent_open_draft_id(self):
             return None
 
-    inbox = tmp_path / "OneDrive" / "Igloo Receipts"
+    inbox = tmp_path / "Dropbox" / "Apps" / "Igloo Receipts"
     inbox.mkdir(parents=True)
     img = QImage(60, 90, QImage.Format.Format_RGB32)
     img.fill(QColor("white"))
@@ -110,15 +121,17 @@ def test_phone_folder_found_once_it_appears(tmp_path, monkeypatch):
         def recent_open_draft_id(self):
             return None
 
-    od = tmp_path / "OneDrive"
+    od = tmp_path / "Dropbox"
     od.mkdir()
-    monkeypatch.setenv("OneDriveCommercial", str(od))
+    for k in ("LOCALAPPDATA", "APPDATA"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     w = MainWindow(Svc(), Store.for_user(tmp_path, "u1"), company.load(tmp_path),
                    Participant(email="me@x.com", name="Me"), "Me", lambda: None)
     assert w.phone_folder is None
-    (od / "Igloo Receipts").mkdir()                     # the phone's first upload syncs
+    (od / "Apps" / "Igloo Receipts").mkdir(parents=True)   # the phone app connects, Dropbox syncs
     w.check_phone_folder()
-    assert w.phone_folder == od / "Igloo Receipts"
-    assert w._phone_watch.directories() == [str(od / "Igloo Receipts")]
+    assert w.phone_folder == od / "Apps" / "Igloo Receipts"
+    assert w._phone_watch.directories() == [str(od / "Apps" / "Igloo Receipts")]
     w.close()
     app.processEvents()

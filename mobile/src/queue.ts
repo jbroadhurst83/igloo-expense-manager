@@ -16,7 +16,7 @@ export type Receipt = {
   error?: string;
   uploadedAt?: number;
   uploadedName?: string;
-  owner: string;           // Microsoft account that took it; only uploaded to that account's OneDrive
+  owner: string;           // Dropbox account that took it; only uploaded to that account's Dropbox
 };
 
 const KEY = 'receipts.queue.v1';
@@ -100,7 +100,7 @@ export function deleteLocal(r: Receipt): void {
   }
 }
 
-/** Drop the photos of older uploads from the phone; they are safe in OneDrive. */
+/** Drop the photos of older uploads from the phone; they are safe in Dropbox. */
 export function prune(list: Receipt[]): Receipt[] {
   const uploaded = list.filter((r) => r.status === 'uploaded').sort((a, b) => b.createdAt - a.createdAt);
   const drop = new Set(uploaded.slice(KEEP_UPLOADED).map((r) => r.id));

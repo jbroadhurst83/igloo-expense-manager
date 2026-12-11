@@ -1,7 +1,8 @@
-"""Phone receipts: pick up photos the Igloo Receipts mobile app saved to OneDrive.
+"""Phone receipts: pick up photos the Igloo Receipts mobile app saved to Dropbox.
 
-The mobile app uploads each photo into a OneDrive folder (by default "Igloo Receipts").
-OneDrive syncs that folder to the laptop, and the desktop app imports new files from it.
+The mobile app is a Dropbox "App folder" app: each photo goes into Dropbox/Apps/<app name>
+(by default "Igloo Receipts"). Dropbox syncs that folder to the laptop, and the desktop app
+imports new files from it.
 
 Only the top level of the folder is scanned: the app files imported receipts into
 project and "Submitted" subfolders underneath, and those must not come back in.
@@ -10,33 +11,45 @@ user removes from the list is not imported again on the next scan.
 """
 from __future__ import annotations
 
+import json
 import os
 import time
 from pathlib import Path
 from typing import Iterable, Mapping
 
-DEFAULT_FOLDER_NAME = "Igloo Receipts"
-SETTLE_SECONDS = 5          # skip files OneDrive is still writing
+DEFAULT_APP_NAME = "Igloo Receipts"
+SETTLE_SECONDS = 5          # skip files Dropbox is still writing
 PREF_FOLDER = "phone_inbox_folder"
 PREF_SEEN = "phone_inbox_seen"
 
 
-def onedrive_roots(env: Mapping[str, str] | None = None) -> list[Path]:
-    """OneDrive folders on this PC, work/school account first."""
+def dropbox_roots(env: Mapping[str, str] | None = None) -> list[Path]:
+    """Dropbox folders on this PC (from Dropbox's own info.json), business account first."""
     env = os.environ if env is None else env
     out: list[Path] = []
-    for key in ("OneDriveCommercial", "OneDrive", "OneDriveConsumer"):
-        v = env.get(key)
-        if v and Path(v).is_dir() and Path(v) not in out:
-            out.append(Path(v))
+    home = Path(env.get("USERPROFILE") or env.get("HOME") or Path.home())
+    for base in (env.get("LOCALAPPDATA"), env.get("APPDATA"), str(home / ".dropbox")):
+        if not base:
+            continue
+        info = Path(base) / ("info.json" if base.endswith(".dropbox") else "Dropbox/info.json")
+        try:
+            data = json.loads(info.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for kind in ("business", "personal"):
+            p = (data.get(kind) or {}).get("path")
+            if p and Path(p).is_dir() and Path(p) not in out:
+                out.append(Path(p))
+    if not out and (home / "Dropbox").is_dir():
+        out.append(home / "Dropbox")
     return out
 
 
-def default_folder(env: Mapping[str, str] | None = None, name: str = DEFAULT_FOLDER_NAME) -> Path | None:
-    """The phone folder inside OneDrive if it already exists (it appears after the first upload)."""
-    for root in onedrive_roots(env):
-        if (root / name).is_dir():
-            return root / name
+def default_folder(env: Mapping[str, str] | None = None, app_name: str = DEFAULT_APP_NAME) -> Path | None:
+    """Dropbox/Apps/<app name> if it exists (Dropbox creates it when the phone first signs in)."""
+    for root in dropbox_roots(env):
+        if (root / "Apps" / app_name).is_dir():
+            return root / "Apps" / app_name
     return None
 
 

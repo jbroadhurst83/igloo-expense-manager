@@ -1,28 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Network from 'expo-network';
 import { SignInRequired } from './auth';
-import { UploadError, uploadReceipt } from './graph';
+import { UploadError, uploadReceipt } from './dropbox';
 import { Receipt, deleteLocal, load, prepare, prune, save } from './queue';
-
-
 
 /**
  * The upload queue for the signed-in account (`owner`). Receipts taken under another account
  * stay on the phone, hidden and never uploaded, until that person signs in again.
  */
-export function useReceipts(owner: string, defaultFolder: string, onSignInRequired: () => void) {
+export function useReceipts(owner: string, onSignInRequired: () => void) {
   const [items, setItems] = useState<Receipt[]>([]);
-  const [folder, setFolderState] = useState(defaultFolder);
   const [ready, setReady] = useState(false);
   const list = useRef<Receipt[]>([]);
   const running = useRef(false);
   // Bumped on sign-out and unmount: work started before then must not commit or upload.
   const epoch = useRef(0);
-  const folderRef = useRef(defaultFolder);
 
-  const folderKey = `onedrive.folder.${owner}`;
   const all = useRef<Receipt[]>([]);   // every account's receipts, as persisted
   // Resolves once the saved queue is loaded; user actions wait for it so they never save over it.
   const [gate] = useState(() => {   // created once, not on every render
@@ -62,7 +56,7 @@ export function useReceipts(owner: string, defaultFolder: string, onSignInRequir
         if (!next) break;
         await patch(next.id, { status: 'uploading', error: undefined });
         try {
-          const name = await uploadReceipt(next.localUri, folderRef.current, next.fileName, owner);
+          const name = await uploadReceipt(next.localUri, next.fileName, owner);
           await patch(next.id, { status: 'uploaded', uploadedAt: Date.now(), uploadedName: name });
           await commit(prune(list.current));
         } catch (e) {
@@ -87,11 +81,6 @@ export function useReceipts(owner: string, defaultFolder: string, onSignInRequir
   useEffect(() => {
     (async () => {
       try {
-        const saved = await AsyncStorage.getItem(folderKey).catch(() => null);
-        if (saved) {
-          folderRef.current = saved;
-          setFolderState(saved);
-        }
         all.current = await load();
         await commit(all.current.filter((r) => r.owner === owner));
       } finally {
@@ -107,7 +96,7 @@ export function useReceipts(owner: string, defaultFolder: string, onSignInRequir
       appSub.remove();
       netSub.remove();
     };
-  }, [commit, processQueue, owner, folderKey]);
+  }, [commit, processQueue, owner]);
 
   const add = useCallback(
     async (photos: { uri: string; width: number; height: number }[]) => {
@@ -156,23 +145,14 @@ export function useReceipts(owner: string, defaultFolder: string, onSignInRequir
     [commit],
   );
 
-  const setFolder = useCallback(async (f: string) => {
-    folderRef.current = f;
-    setFolderState(f);
-    await AsyncStorage.setItem(folderKey, f);
-  }, [folderKey]);
-
   /** Sign-out: nothing of this person's stays on the phone. */
   const clearAll = useCallback(async () => {
     await loaded.current;
     list.current.forEach(deleteLocal);
     await commit([]);
     epoch.current++;
-    await AsyncStorage.removeItem(folderKey);
-    folderRef.current = defaultFolder;
-    setFolderState(defaultFolder);
-  }, [commit, defaultFolder, folderKey]);
+  }, [commit]);
 
   const pending = items.filter((r) => r.status !== 'uploaded').length;
-  return { items, folder, ready, pending, add, retry, remove, setFolder, clearAll };
+  return { items, ready, pending, add, retry, remove, clearAll };
 }

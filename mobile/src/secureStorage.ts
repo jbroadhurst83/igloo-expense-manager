@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 
-// Keychain / Keystore values should stay small, and Microsoft refresh tokens can be long,
+// Keychain / Keystore values should stay small, and refresh tokens can be long,
 // so long values are split across numbered keys. The browser preview (web) has no
 // secure store and falls back to localStorage: it is for layout checks only.
 const CHUNK = 1800;

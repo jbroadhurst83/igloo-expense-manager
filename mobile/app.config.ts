@@ -45,12 +45,10 @@ const config: ExpoConfig = {
     ],
   ],
   extra: {
-    // Azure app registration (public client, no secret). Required.
-    msClientId: env.EXPO_PUBLIC_MS_CLIENT_ID || '',
-    // Directory (tenant) id, or "organizations" for any work or school account.
-    msTenantId: env.EXPO_PUBLIC_MS_TENANT_ID || 'organizations',
-    // OneDrive folder the photos go to; the desktop app watches the synced copy.
-    oneDriveFolder: env.EXPO_PUBLIC_ONEDRIVE_FOLDER || 'Igloo Receipts',
+    // App key from the Dropbox App Console (public; PKCE needs no secret). Required.
+    dropboxAppKey: env.EXPO_PUBLIC_DROPBOX_APP_KEY || '',
+    // The Dropbox app's name, which is also its folder: Dropbox/Apps/<name>.
+    dropboxAppName: env.EXPO_PUBLIC_DROPBOX_APP_NAME || 'Igloo Receipts',
   },
 };
 

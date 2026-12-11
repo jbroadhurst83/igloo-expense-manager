@@ -1,0 +1,68 @@
+import { Platform } from 'react-native';
+import { File } from 'expo-file-system';
+import { SignInRequired, accessToken } from './auth';
+
+// The Dropbox app uses "App folder" access: it can only see Dropbox/Apps/<app name>/,
+// and "/" in the API means that folder. Photos go straight into it.
+const UPLOAD = 'https://content.dropboxapi.com/2/files/upload';
+
+export class UploadError extends Error {
+  constructor(
+    message: string,
+    readonly retryable: boolean,
+  ) {
+    super(message);
+    this.name = 'UploadError';
+  }
+}
+
+/** Dropbox-API-Arg must be ASCII: escape anything else as \uXXXX. */
+export function apiArg(arg: object): string {
+  return JSON.stringify(arg).replace(/[\u007f-￿]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+}
+
+export function explain(status: number, body: string): UploadError {
+  if (status === 409 && body.includes('insufficient_space')) return new UploadError('Your Dropbox is full.', false);
+  if (status === 409) return new UploadError("Dropbox couldn't save this file.", false);
+  if (status === 403) return new UploadError('Dropbox refused the upload for this account.', false);
+  if (status === 429 || status >= 500) return new UploadError(`Dropbox is busy (${status}). Will retry.`, true);
+  return new UploadError(`Upload failed (${status}).`, true);
+}
+
+async function post(localUri: string, name: string, token: string): Promise<{ status: number; body: string }> {
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/octet-stream',
+    'Dropbox-API-Arg': apiArg({ path: `/${name}`, mode: 'add', autorename: true, mute: true }),
+  };
+  if (Platform.OS === 'web') {
+    const blob = await (await fetch(localUri)).blob();
+    const r = await fetch(UPLOAD, { method: 'POST', headers, body: blob });
+    return { status: r.status, body: await r.text() };
+  }
+  const r = await new File(localUri).upload(UPLOAD, { httpMethod: 'POST', headers, sessionType: 'foreground' });
+  return { status: r.status, body: r.body };
+}
+
+/**
+ * Upload one photo to the app folder. Returns the name Dropbox stored it under
+ * (it adds " (1)" on a clash). `account` is unused by Dropbox but keeps the call explicit
+ * about whose receipt this is.
+ */
+export async function uploadReceipt(localUri: string, name: string, _account: string): Promise<string> {
+  let res: { status: number; body: string };
+  try {
+    res = await post(localUri, name, await accessToken());
+    if (res.status === 401) res = await post(localUri, name, await accessToken(true));
+  } catch (e) {
+    if (e instanceof SignInRequired) throw e;
+    throw new UploadError('No connection. It will upload when you are back online.', true);
+  }
+  if (res.status === 401) throw new SignInRequired();
+  if (res.status !== 200) throw explain(res.status, res.body);
+  try {
+    return JSON.parse(res.body).name ?? name;
+  } catch {
+    return name;
+  }
+}

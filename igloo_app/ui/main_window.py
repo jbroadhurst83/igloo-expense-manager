@@ -440,7 +440,7 @@ class MainWindow(QMainWindow):
         if d:
             self.add_paths([d])
 
-    # ------------------------------------------------------------------ phone receipts (OneDrive)
+    # ------------------------------------------------------------------ phone receipts (Dropbox)
     def _init_phone_inbox(self) -> None:
         self.phone_folder: Path | None = None
         self._unreadable: set[str] = set()   # files a phone-folder scan couldn't read yet
@@ -455,7 +455,7 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, self.check_phone_folder)
 
     def _find_phone_folder(self) -> None:
-        """Saved folder, else OneDrive\\Igloo Receipts. Re-run while missing: it appears after the
+        """Saved folder, else Dropbox\\Apps\\Igloo Receipts. Re-run while missing: it appears after the
         phone's first upload syncs, and a saved folder can be offline for a while."""
         saved = self.store.get(phone_inbox.PREF_FOLDER)
         found = Path(saved) if saved and Path(saved).is_dir() else (None if saved else phone_inbox.default_folder())
@@ -470,9 +470,9 @@ class MainWindow(QMainWindow):
             self._phone_watch.addPath(str(self.phone_folder))
 
     def choose_phone_folder(self) -> None:
-        start = self.phone_folder or (phone_inbox.onedrive_roots() or [Path.home()])[0]
+        start = self.phone_folder or (phone_inbox.dropbox_roots() or [Path.home()])[0]
         d = QFileDialog.getExistingDirectory(
-            self, "Folder the Igloo Receipts phone app saves to (in OneDrive)", str(start))
+            self, "Folder the Igloo Receipts phone app saves to (Dropbox › Apps › Igloo Receipts)", str(start))
         if not d:
             return
         self.phone_folder = Path(d)

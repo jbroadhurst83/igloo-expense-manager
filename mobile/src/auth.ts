@@ -1,6 +1,5 @@
 import {
   AuthRequest,
-  Prompt,
   ResponseType,
   exchangeCodeAsync,
   makeRedirectUri,
@@ -12,25 +11,26 @@ import { deleteSecret, getSecret, setSecret } from './secureStorage';
 
 WebBrowser.maybeCompleteAuthSession();
 
-// Microsoft identity platform, authorization code + PKCE, public client (no secret).
-// Files.ReadWrite: write the receipt photos to the user's own OneDrive.
-// offline_access: a refresh token, so the user stays signed in.
-export const SCOPES = ['openid', 'profile', 'offline_access', 'User.Read', 'Files.ReadWrite'];
+// Dropbox OAuth 2: authorization code + PKCE, public client (no app secret).
+// files.content.write: save photos into the app's own folder. account_info.read: show who is
+// signed in. token_access_type=offline gives a refresh token so the user stays signed in.
+export const SCOPES = ['account_info.read', 'files.content.write'];
 
-const REFRESH_KEY = 'ms.refresh';
-const PROFILE_KEY = 'ms.profile';
+const REFRESH_KEY = 'dbx.refresh';
+const PROFILE_KEY = 'dbx.profile';
 
 export type Profile = { name: string; email: string };
 
-const discovery = () => {
-  const base = `https://login.microsoftonline.com/${encodeURIComponent(config.tenantId)}/oauth2/v2.0`;
-  return { authorizationEndpoint: `${base}/authorize`, tokenEndpoint: `${base}/token` };
+const discovery = {
+  authorizationEndpoint: 'https://www.dropbox.com/oauth2/authorize',
+  tokenEndpoint: 'https://api.dropboxapi.com/oauth2/token',
+  revocationEndpoint: 'https://api.dropboxapi.com/2/auth/token/revoke',
 };
 
 export const redirectUri = () => makeRedirectUri({ scheme: 'iglooreceipts', path: 'auth' });
 
 export class SignInRequired extends Error {
-  constructor(message = 'Please sign in to Microsoft again.') {
+  constructor(message = 'Please sign in to Dropbox again.') {
     super(message);
     this.name = 'SignInRequired';
   }
@@ -43,29 +43,28 @@ let generation = 0;
 
 export async function signIn(): Promise<Profile> {
   const request = new AuthRequest({
-    clientId: config.clientId,
+    clientId: config.appKey,
     scopes: SCOPES,
     redirectUri: redirectUri(),
     responseType: ResponseType.Code,
     usePKCE: true,
-    prompt: Prompt.SelectAccount,
+    extraParams: { token_access_type: 'offline' },
   });
-  const result = await request.promptAsync(discovery());
+  const result = await request.promptAsync(discovery);
   if (result.type !== 'success') {
     if (result.type === 'error') {
-      throw new Error(result.params?.error_description || result.error?.message || 'Microsoft sign-in failed.');
+      throw new Error(result.params?.error_description || result.error?.message || 'Dropbox sign-in failed.');
     }
     throw new Error('Sign-in was cancelled.');
   }
   const tokens = await exchangeCodeAsync(
     {
-      clientId: config.clientId,
+      clientId: config.appKey,
       code: result.params.code,
       redirectUri: redirectUri(),
-      scopes: SCOPES,
       extraParams: { code_verifier: request.codeVerifier ?? '' },
     },
-    discovery(),
+    discovery,
   );
   // Know whose account this is before storing anything, and never leave one person's
   // profile next to another person's refresh token: drop the old token first, write the
@@ -85,12 +84,13 @@ async function keep(token: string, expiresIn?: number, refreshToken?: string) {
 }
 
 async function fetchProfile(token: string): Promise<Profile> {
-  const r = await fetch('https://graph.microsoft.com/v1.0/me?$select=displayName,mail,userPrincipalName', {
+  const r = await fetch('https://api.dropboxapi.com/2/users/get_current_account', {
+    method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
   });
-  if (!r.ok) throw new Error(`Couldn't read your Microsoft profile (${r.status}).`);
+  if (!r.ok) throw new Error(`Couldn't read your Dropbox account (${r.status}).`);
   const me = await r.json();
-  return { name: me.displayName ?? '', email: me.mail || me.userPrincipalName || '' };
+  return { name: me.name?.display_name ?? '', email: me.email ?? '' };
 }
 
 export async function storedProfile(): Promise<Profile | null> {
@@ -111,16 +111,16 @@ export async function accessToken(force = false): Promise<string> {
   if (!refreshToken || gen !== generation) throw new SignInRequired();
   let t;
   try {
-    t = await refreshAsync({ clientId: config.clientId, refreshToken, scopes: SCOPES }, discovery());
+    t = await refreshAsync({ clientId: config.appKey, refreshToken }, discovery);
   } catch (e: any) {
     // invalid_grant: expired, revoked or password changed. Anything else (offline) is retried later.
     const code = e?.code ?? e?.params?.error;
     if (gen !== generation) throw new SignInRequired();
-    if (code === 'invalid_grant' || code === 'interaction_required') {
+    if (code === 'invalid_grant') {
       await signOut();
       throw new SignInRequired();
     }
-    throw new Error('Could not reach Microsoft. Check your connection.');
+    throw new Error('Could not reach Dropbox. Check your connection.');
   }
   // Signed out (or someone else signed in) while this refresh was in flight: drop its tokens.
   if (gen !== generation) throw new SignInRequired();
@@ -130,7 +130,12 @@ export async function accessToken(force = false): Promise<string> {
 
 export async function signOut(): Promise<void> {
   generation++;
+  const token = access?.token;
   access = null;
+  if (token) {
+    // Best effort: also end the session on Dropbox's side.
+    fetch(discovery.revocationEndpoint, { method: 'POST', headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
+  }
   await deleteSecret(REFRESH_KEY);
   await deleteSecret(PROFILE_KEY);
 }
