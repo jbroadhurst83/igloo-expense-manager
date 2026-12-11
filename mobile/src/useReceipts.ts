@@ -23,10 +23,14 @@ export function useReceipts(owner: string, defaultFolder: string, onSignInRequir
   const folderRef = useRef(defaultFolder);
 
   const folderKey = `onedrive.folder.${owner}`;
-  const all = useRef<Receipt[]>([]);
+  const all = useRef<Receipt[]>([]);   // every account's receipts, as persisted
   // Resolves once the saved queue is loaded; user actions wait for it so they never save over it.
-  const loadedResolve = useRef<() => void>(() => {});
-  const loaded = useRef(new Promise<void>((res) => (loadedResolve.current = res)));   // every account's receipts, as persisted
+  const [gate] = useState(() => {   // created once, not on every render
+    let resolve: () => void = () => {};
+    const promise = new Promise<void>((res) => (resolve = res));
+    return { promise, resolve };
+  });
+  const loaded = useRef(gate.promise);
 
   const commit = useCallback(
     async (next: Receipt[], at = epoch.current) => {
@@ -91,7 +95,7 @@ export function useReceipts(owner: string, defaultFolder: string, onSignInRequir
         all.current = await load();
         await commit(all.current.filter((r) => r.owner === owner));
       } finally {
-        loadedResolve.current();
+        gate.resolve();
         setReady(true);
       }
       processQueue();
