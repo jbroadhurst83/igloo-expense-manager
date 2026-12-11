@@ -47,6 +47,7 @@ export function useReceipts(owner: string, onSignInRequired: () => void) {
     [commit],
   );
 
+  const deleting = useRef(new Set<string>());   // receipts being deleted: never upload them
   const again = useRef(false);   // a trigger arrived while the loop was busy
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const self = useRef<() => void>(() => {});
@@ -66,10 +67,11 @@ export function useReceipts(owner: string, onSignInRequired: () => void) {
       for (;;) {
         if (at !== epoch.current) break;
         const next = list.current
-          .filter((r) => r.status === 'waiting')
+          .filter((r) => r.status === 'waiting' && !deleting.current.has(r.id))
           .sort((a, b) => a.createdAt - b.createdAt)[0];
         if (!next) break;
         await patch(next.id, { status: 'uploading', error: undefined }, at);
+        if (deleting.current.has(next.id)) continue;   // Delete was tapped just now
         try {
           const name = await uploadReceipt(next.localUri, next.fileName, session);
           // Every save below carries this loop's epoch, so nothing is written after a sign-out.
@@ -203,17 +205,22 @@ export function useReceipts(owner: string, onSignInRequired: () => void) {
       await loaded.current;
       const at = epoch.current;
       const r = list.current.find((x) => x.id === id);
-      if (!r || r.status === 'uploading') return;
-      const name = r.uploadedName || r.fileName;
-      if (r.status === 'uploaded') {
-        await deleteReceipt(name, session);
-      } else {
-        // Not confirmed uploaded, but an earlier attempt may have reached Dropbox: tidy up if we can.
-        await deleteReceipt(name, session).catch(() => {});
+      if (!r || r.status === 'uploading' || deleting.current.has(id)) return;
+      deleting.current.add(id);   // before any await, so the upload loop can't start on it
+      try {
+        const name = r.uploadedName || r.fileName;
+        if (r.status === 'uploaded') {
+          await deleteReceipt(name, session);
+        } else {
+          // Not confirmed uploaded, but an earlier attempt may have reached Dropbox: tidy up if we can.
+          await deleteReceipt(name, session).catch(() => {});
+        }
+        if (at !== epoch.current) return;
+        deleteLocal(r);
+        await commit(list.current.filter((x) => x.id !== id), at);
+      } finally {
+        deleting.current.delete(id);
       }
-      if (at !== epoch.current) return;
-      deleteLocal(r);
-      await commit(list.current.filter((x) => x.id !== id), at);
     },
     [commit, session],
   );
