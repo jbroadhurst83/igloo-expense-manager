@@ -52,11 +52,12 @@ async function put(localUri: string, url: string, token: string): Promise<{ stat
   return { status: r.status, body: r.body };
 }
 
-const ensured = new Set<string>();
+const ensured = new Set<string>();   // `${account}|${folder}` already known to exist
 
 /** Create the folder path in OneDrive if it isn't there yet (once per folder per app run). */
-async function ensureFolder(folder: string, token: string): Promise<void> {
-  if (ensured.has(folder)) return;
+async function ensureFolder(account: string, folder: string, token: string): Promise<void> {
+  const key = `${account}|${folder}`;
+  if (ensured.has(key)) return;
   const parts = folder.split('/');
   for (let i = 0; i < parts.length; i++) {
     const parent = parts.slice(0, i).map(encodeURIComponent).join('/');
@@ -69,21 +70,21 @@ async function ensureFolder(folder: string, token: string): Promise<void> {
     if (r.status === 401) throw new SignInRequired();
     if (!r.ok && r.status !== 409) throw explain(r.status);   // 409: already exists
   }
-  ensured.add(folder);
+  ensured.add(key);
 }
 
 /** Upload one photo. Returns the OneDrive file name (OneDrive may add " 1" on a clash). */
-export async function uploadReceipt(localUri: string, folder: string, name: string): Promise<string> {
+export async function uploadReceipt(localUri: string, folder: string, name: string, account: string): Promise<string> {
   const url = uploadUrl(folder, name);
   let res: { status: number; body: string };
   try {
     let token = await accessToken();
     try {
-      await ensureFolder(folder, token);
+      await ensureFolder(account, folder, token);
     } catch (e) {
       if (!(e instanceof SignInRequired)) throw e;
       token = await accessToken(true);
-      await ensureFolder(folder, token);
+      await ensureFolder(account, folder, token);
     }
     res = await put(localUri, url, token);
     if (res.status === 401) res = await put(localUri, url, await accessToken(true));

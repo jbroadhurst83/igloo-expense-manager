@@ -5,7 +5,7 @@ OneDrive syncs that folder to the laptop, and the desktop app imports new files 
 
 Only the top level of the folder is scanned: the app files imported receipts into
 project and "Submitted" subfolders underneath, and those must not come back in.
-Each file is remembered by name + size once it has been offered, so a receipt the
+Each file is remembered by path + size once it has been offered, so a receipt the
 user removes from the list is not imported again on the next scan.
 """
 from __future__ import annotations
@@ -41,7 +41,8 @@ def default_folder(env: Mapping[str, str] | None = None, name: str = DEFAULT_FOL
 
 
 def file_key(path: Path, size: int) -> str:
-    return f"{path.name}|{size}"
+    """Full path + size, so switching to another folder never hides a same-named receipt."""
+    return f"{os.path.normcase(os.path.abspath(path))}|{size}"
 
 
 def scan(folder: Path, seen: Iterable[str], exts: Iterable[str], now: float | None = None,

@@ -18,13 +18,16 @@ export function useReceipts(owner: string, defaultFolder: string, onSignInRequir
   const [ready, setReady] = useState(false);
   const list = useRef<Receipt[]>([]);
   const running = useRef(false);
+  // Bumped on sign-out and unmount: work started before then must not commit or upload.
+  const epoch = useRef(0);
   const folderRef = useRef(defaultFolder);
 
   const folderKey = `onedrive.folder.${owner}`;
   const all = useRef<Receipt[]>([]);   // every account's receipts, as persisted
 
   const commit = useCallback(
-    async (next: Receipt[]) => {
+    async (next: Receipt[], at = epoch.current) => {
+      if (at !== epoch.current) return;
       list.current = next;
       all.current = [...all.current.filter((r) => r.owner !== owner), ...next];
       setItems(next);
@@ -42,15 +45,17 @@ export function useReceipts(owner: string, defaultFolder: string, onSignInRequir
   const processQueue = useCallback(async () => {
     if (running.current) return;
     running.current = true;
+    const at = epoch.current;
     try {
       for (;;) {
+        if (at !== epoch.current) break;
         const next = list.current
           .filter((r) => r.status === 'waiting')
           .sort((a, b) => a.createdAt - b.createdAt)[0];
         if (!next) break;
         await patch(next.id, { status: 'uploading', error: undefined });
         try {
-          const name = await uploadReceipt(next.localUri, folderRef.current, next.fileName);
+          const name = await uploadReceipt(next.localUri, folderRef.current, next.fileName, owner);
           await patch(next.id, { status: 'uploaded', uploadedAt: Date.now(), uploadedName: name });
           await commit(prune(list.current));
         } catch (e) {
@@ -69,7 +74,7 @@ export function useReceipts(owner: string, defaultFolder: string, onSignInRequir
     } finally {
       running.current = false;
     }
-  }, [commit, patch, onSignInRequired]);
+  }, [commit, patch, onSignInRequired, owner]);
 
   useEffect(() => {
     (async () => {
@@ -86,6 +91,7 @@ export function useReceipts(owner: string, defaultFolder: string, onSignInRequir
     const appSub = AppState.addEventListener('change', (s) => s === 'active' && processQueue());
     const netSub = Network.addNetworkStateListener((s) => s.isInternetReachable !== false && s.isConnected && processQueue());
     return () => {
+      epoch.current++;
       appSub.remove();
       netSub.remove();
     };
@@ -93,10 +99,15 @@ export function useReceipts(owner: string, defaultFolder: string, onSignInRequir
 
   const add = useCallback(
     async (photos: { uri: string; width: number; height: number }[]) => {
+      const at = epoch.current;
       for (const p of photos) {
         const r = await prepare(p.uri, p.width, p.height, new Date(), all.current, owner);
+        if (at !== epoch.current) {   // signed out meanwhile: drop it
+          deleteLocal(r);
+          return;
+        }
         // Merge into the latest list: an upload may have finished while the photo was being prepared.
-        await commit([r, ...list.current]);
+        await commit([r, ...list.current], at);
       }
       processQueue();
     },
@@ -136,6 +147,7 @@ export function useReceipts(owner: string, defaultFolder: string, onSignInRequir
   const clearAll = useCallback(async () => {
     list.current.forEach(deleteLocal);
     await commit([]);
+    epoch.current++;
     await AsyncStorage.removeItem(folderKey);
     folderRef.current = defaultFolder;
     setFolderState(defaultFolder);
