@@ -33,7 +33,7 @@ async function post(localUri: string, name: string, token: string): Promise<{ st
   const headers = {
     Authorization: `Bearer ${token}`,
     'Content-Type': 'application/octet-stream',
-    'Dropbox-API-Arg': apiArg({ path: `/${name}`, mode: 'add', autorename: true, mute: true }),
+    'Dropbox-API-Arg': apiArg({ path: `/${name}`, mode: 'overwrite', autorename: false, mute: true }),
   };
   if (Platform.OS === 'web') {
     const blob = await (await fetch(localUri)).blob();
@@ -45,9 +45,9 @@ async function post(localUri: string, name: string, token: string): Promise<{ st
 }
 
 /**
- * Upload one photo to the app folder. Returns the name Dropbox stored it under
- * (it adds " (1)" on a clash). `account` is unused by Dropbox but keeps the call explicit
- * about whose receipt this is.
+ * Upload one photo to the app folder. Each receipt has its own unique name, so `overwrite`
+ * makes retries idempotent: a retry after a lost response replaces the same file rather than
+ * adding a copy. `account` is unused by Dropbox but keeps the call explicit about whose receipt it is.
  */
 export async function uploadReceipt(localUri: string, name: string, _account: string): Promise<string> {
   let res: { status: number; body: string };

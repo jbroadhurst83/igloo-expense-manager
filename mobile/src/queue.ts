@@ -31,7 +31,7 @@ const dir = () => {
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
-/** receipt-2026-12-11-093015.jpg (local time, so it sorts and reads naturally on the laptop). */
+/** receipt-2026-12-11-093015-k3x9qa.jpg (local time, so it sorts and reads naturally on the laptop). */
 export function receiptFileName(at: Date, suffix = ''): string {
   const d = `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
   const t = `${pad(at.getHours())}${pad(at.getMinutes())}${pad(at.getSeconds())}`;
@@ -69,9 +69,12 @@ export async function prepare(
   const img = await ctx.renderAsync();
   const out = await img.saveAsync({ compress: 0.85, format: SaveFormat.JPEG });
 
+  // A random tag makes each receipt's name unique, so a retried upload overwrites its own
+  // earlier copy instead of creating a duplicate, and two photos never share a name.
   const names = new Set(existing.map((r) => r.fileName));
-  let fileName = receiptFileName(takenAt);
-  for (let i = 2; names.has(fileName); i++) fileName = receiptFileName(takenAt, `-${i}`);
+  const tag = () => Math.random().toString(36).slice(2, 8).padEnd(6, '0');
+  let fileName = receiptFileName(takenAt, `-${tag()}`);
+  while (names.has(fileName)) fileName = receiptFileName(takenAt, `-${tag()}`);
 
   let localUri = out.uri;
   if (Platform.OS !== 'web') {
