@@ -104,8 +104,15 @@ export async function storedProfile(): Promise<Profile | null> {
   }
 }
 
-/** A valid Graph access token, refreshed when needed. `force` skips the cached one (after a 401). */
-export async function accessToken(force = false): Promise<string> {
+/** The current sign-in session; pass it to `accessToken` so work started under it can't use a later one. */
+export const currentSession = () => generation;
+
+/**
+ * A valid Dropbox access token, refreshed when needed. `force` skips the cached one (after a 401).
+ * With `session`, throws SignInRequired instead of returning a token of a different sign-in.
+ */
+export async function accessToken(force = false, session?: number): Promise<string> {
+  if (session !== undefined && session !== generation) throw new SignInRequired();
   if (!force && access && access.expiresAt > Date.now()) return access.token;
   const gen = generation;
   const refreshToken = await getSecret(REFRESH_KEY);

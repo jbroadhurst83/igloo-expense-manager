@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import * as Network from 'expo-network';
-import { SignInRequired } from './auth';
+import { SignInRequired, currentSession } from './auth';
 import { UploadError, deleteReceipt, listFiles, uploadReceipt } from './dropbox';
 import { Receipt, deleteLocal, load, prepare, prune, save } from './queue';
 
@@ -18,6 +18,8 @@ export function useReceipts(owner: string, onSignInRequired: () => void) {
   const running = useRef(false);
   // Bumped on sign-out and unmount: work started before then must not commit or upload.
   const epoch = useRef(0);
+  // The sign-in this screen was opened under; all Dropbox calls are tied to it.
+  const [session] = useState(currentSession);
 
   const all = useRef<Receipt[]>([]);   // every account's receipts, as persisted
   // Resolves once the saved queue is loaded; user actions wait for it so they never save over it.
@@ -69,7 +71,7 @@ export function useReceipts(owner: string, onSignInRequired: () => void) {
         if (!next) break;
         await patch(next.id, { status: 'uploading', error: undefined }, at);
         try {
-          const name = await uploadReceipt(next.localUri, next.fileName, owner);
+          const name = await uploadReceipt(next.localUri, next.fileName, session);
           // Every save below carries this loop's epoch, so nothing is written after a sign-out.
           if (at !== epoch.current) break;
           await patch(next.id, { status: 'uploaded', uploadedAt: Date.now(), uploadedName: name }, at);
@@ -100,29 +102,31 @@ export function useReceipts(owner: string, onSignInRequired: () => void) {
     } else if (backoff) {
       retryTimer.current = setTimeout(() => self.current(), RETRY_MS);
     }
-  }, [commit, patch, onSignInRequired, owner]);
+  }, [commit, patch, onSignInRequired, session]);
   self.current = processQueue;
 
   /** Drop uploaded receipts that were deleted from Dropbox (e.g. on the laptop). */
   const syncDeletions = useCallback(async () => {
     await loaded.current;
-    if (!list.current.some((r) => r.status === 'uploaded')) return;
+    // Only receipts already uploaded before asking: one finishing meanwhile may not be listed yet.
+    const before = new Set(list.current.filter((r) => r.status === 'uploaded').map((r) => r.id));
+    if (!before.size) return;
     const at = epoch.current;
     let files: Map<string, string> | null = null;
     try {
-      files = await listFiles();
+      files = await listFiles(session);
     } catch {
       return;   // offline or signed out: try again next time
     }
     if (!files || at !== epoch.current) return;
     const gone = list.current.filter(
-      (r) => r.status === 'uploaded' && !files!.has((r.uploadedName || r.fileName).toLowerCase()),
+      (r) => before.has(r.id) && r.status === 'uploaded' && !files!.has((r.uploadedName || r.fileName).toLowerCase()),
     );
     if (!gone.length) return;
     gone.forEach(deleteLocal);
     const ids = new Set(gone.map((r) => r.id));
     await commit(list.current.filter((r) => !ids.has(r.id)), at);
-  }, [commit]);
+  }, [commit, session]);
   const syncRef = useRef(syncDeletions);
   syncRef.current = syncDeletions;
 
@@ -202,16 +206,16 @@ export function useReceipts(owner: string, onSignInRequired: () => void) {
       if (!r || r.status === 'uploading') return;
       const name = r.uploadedName || r.fileName;
       if (r.status === 'uploaded') {
-        await deleteReceipt(name);
+        await deleteReceipt(name, session);
       } else {
         // Not confirmed uploaded, but an earlier attempt may have reached Dropbox: tidy up if we can.
-        await deleteReceipt(name).catch(() => {});
+        await deleteReceipt(name, session).catch(() => {});
       }
       if (at !== epoch.current) return;
       deleteLocal(r);
       await commit(list.current.filter((x) => x.id !== id), at);
     },
-    [commit],
+    [commit, session],
   );
 
   /** Sign-out: nothing of this person's stays on the phone. */

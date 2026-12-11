@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 import { File } from 'expo-file-system';
-import { SignInRequired, accessToken } from './auth';
+import { SignInRequired, accessToken, currentSession } from './auth';
 
 // The Dropbox app uses "App folder" access: it can only see Dropbox/Apps/<app name>/,
 // and "/" in the API means that folder. Photos go straight into it.
@@ -48,13 +48,14 @@ async function post(localUri: string, name: string, token: string): Promise<{ st
 /**
  * Upload one photo to the app folder. Each receipt has its own unique name, so `overwrite`
  * makes retries idempotent: a retry after a lost response replaces the same file rather than
- * adding a copy. `account` is unused by Dropbox but keeps the call explicit about whose receipt it is.
+ * adding a copy. `session` is the sign-in the receipt's queue belongs to.
  */
-export async function uploadReceipt(localUri: string, name: string, _account: string): Promise<string> {
+export async function uploadReceipt(localUri: string, name: string, session = currentSession()): Promise<string> {
   let res: { status: number; body: string };
   try {
-    res = await post(localUri, name, await accessToken());
-    if (res.status === 401) res = await post(localUri, name, await accessToken(true));
+    // Every token is taken for `session`: if the user signed out meanwhile, nothing is sent.
+    res = await post(localUri, name, await accessToken(false, session));
+    if (res.status === 401) res = await post(localUri, name, await accessToken(true, session));
   } catch (e) {
     if (e instanceof SignInRequired) throw e;
     throw new UploadError('No connection. It will upload when you are back online.', true);
@@ -68,7 +69,7 @@ export async function uploadReceipt(localUri: string, name: string, _account: st
   }
 }
 
-async function rpc(endpoint: string, body: object): Promise<{ status: number; json: any; text: string }> {
+async function rpc(endpoint: string, body: object, session = currentSession()): Promise<{ status: number; json: any; text: string }> {
   const call = async (token: string) => {
     const r = await fetch(`${API}/${endpoint}`, {
       method: 'POST',
@@ -86,8 +87,8 @@ async function rpc(endpoint: string, body: object): Promise<{ status: number; js
   };
   let res;
   try {
-    res = await call(await accessToken());
-    if (res.status === 401) res = await call(await accessToken(true));
+    res = await call(await accessToken(false, session));
+    if (res.status === 401) res = await call(await accessToken(true, session));
   } catch (e) {
     if (e instanceof SignInRequired) throw e;
     throw new UploadError('No connection. Try again when you are back online.', true);
@@ -100,26 +101,26 @@ async function rpc(endpoint: string, body: object): Promise<{ status: number; js
  * Every file in the app folder, including project and "Submitted" subfolders the laptop files
  * receipts into, as lower-cased name → path. Null if Dropbox couldn't be asked.
  */
-export async function listFiles(): Promise<Map<string, string> | null> {
+export async function listFiles(session = currentSession()): Promise<Map<string, string> | null> {
   const out = new Map<string, string>();
-  let res = await rpc('list_folder', { path: '', recursive: true, limit: 2000 });
+  let res = await rpc('list_folder', { path: '', recursive: true, limit: 2000 }, session);
   for (;;) {
     if (res.status !== 200 || !res.json) return null;
     for (const e of res.json.entries ?? []) {
       if (e['.tag'] === 'file') out.set(String(e.name).toLowerCase(), e.path_lower);
     }
     if (!res.json.has_more) return out;
-    res = await rpc('list_folder/continue', { cursor: res.json.cursor });
+    res = await rpc('list_folder/continue', { cursor: res.json.cursor }, session);
   }
 }
 
 /** Delete a receipt from Dropbox wherever the laptop filed it. Already gone counts as done. */
-export async function deleteReceipt(name: string): Promise<void> {
-  const files = await listFiles();
+export async function deleteReceipt(name: string, session = currentSession()): Promise<void> {
+  const files = await listFiles(session);
   if (!files) throw new UploadError("Couldn't reach Dropbox to delete it. Try again.", true);
   const path = files.get(name.toLowerCase());
   if (!path) return;
-  const res = await rpc('delete_v2', { path });
+  const res = await rpc('delete_v2', { path }, session);
   if (res.status === 200 || (res.status === 409 && res.text.includes('not_found'))) return;
   throw explain(res.status, res.text);
 }
