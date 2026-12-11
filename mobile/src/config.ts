@@ -1,13 +1,10 @@
-import Constants from 'expo-constants';
-
-type Extra = { dropboxAppKey?: string; dropboxAppName?: string };
-const extra = (Constants.expoConfig?.extra ?? {}) as Extra;
-
+// Deployment settings come from EXPO_PUBLIC_* environment variables, inlined at build time:
+// eas.json sets them for cloud builds, .env.local for local development.
 export const config = {
   // App key of the Dropbox app (App Console › Settings). Public: PKCE needs no secret.
-  appKey: extra.dropboxAppKey ?? '',
-  // The Dropbox app's name, which is also its folder: Dropbox/Apps/<name>.
-  appName: extra.dropboxAppName || 'Igloo Receipts',
+  appKey: process.env.EXPO_PUBLIC_DROPBOX_APP_KEY ?? '',
+  // The Dropbox app's folder name: Dropbox/Apps/<name>.
+  appName: process.env.EXPO_PUBLIC_DROPBOX_APP_NAME || 'Igloo Receipts',
 };
 
 export const isConfigured = () => config.appKey.length > 0;

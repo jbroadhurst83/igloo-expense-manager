@@ -41,32 +41,43 @@ Permissions asked: `account_info.read` (show who is signed in), `files.content.w
 
 ## 2. Configure
 
-```bash
-cp .env.example .env.local      # then fill in the values (not committed)
-```
+The app key and folder name are set in `eas.json` (`build.base.env`) for cloud builds.
+For local development, copy `.env.example` to `.env.local` and fill in the same values.
 
 | Variable | Meaning |
 |---|---|
-| `EXPO_PUBLIC_DROPBOX_APP_KEY` | App key from step 1 |
+| `EXPO_PUBLIC_DROPBOX_APP_KEY` | App key from step 1 (public; not the secret) |
 | `EXPO_PUBLIC_DROPBOX_APP_NAME` | App folder name, `Igloo Receipts` if unset |
-| `IGLOO_BUNDLE_ID` | Android package / iOS bundle id, e.g. `com.yourcompany.receipts` |
 
-## 3. Run on your phone (development)
+The Android package / iOS bundle id is `com.igloovision.receipts` in `app.json`.
 
-The app uses native modules (secure storage, camera) and its own sign-in link
-(`iglooreceipts://auth`), so use a **development build** rather than Expo Go:
+## 3. Install on an Android phone (Windows laptop)
 
-```bash
-npm install
-npx eas-cli@latest login                 # free Expo account
-npx eas-cli@latest build --profile development --platform android   # installable APK
-npx expo start --dev-client              # then open the installed app
-```
+1. Install [Node.js LTS](https://nodejs.org) (accept the defaults) and create a free
+   account at [expo.dev](https://expo.dev/signup).
+2. Get the code: on GitHub, open the branch, **Code › Download ZIP**, and unzip it (or `git clone`).
+3. Open **Command Prompt** in the `mobile` folder and run:
 
-For iOS you need an Apple Developer account ($99/yr); register your iPhone with
-`npx eas-cli@latest device:create`, then build with `--platform ios`.
+   ```bat
+   npm install
+   npx eas-cli@latest login
+   npx eas-cli@latest build --platform android --profile preview
+   ```
 
-Quick layout check in a browser (no camera, no secure storage): `npx expo start --web`.
+   Answer **Yes** when it offers to create the project and to generate an Android keystore.
+   The build runs in Expo's cloud (about 10–20 minutes) and ends with a link and QR code.
+4. On the phone, open that link (or scan the QR code), download the `.apk` and open it.
+   Android will ask to allow installs from your browser: allow it, then **Install**.
+5. Open **Igloo Receipts**, tap **Sign in with Dropbox**, and take a photo.
+
+To update later, run the same `build` command again and install the new APK over the old one.
+
+For iOS you need an Apple Developer account ($99/yr); then `--platform ios` (TestFlight or
+registered devices via `npx eas-cli@latest device:create`).
+
+Developing with live reload instead: `npx eas-cli@latest build -p android --profile development`,
+install that APK, then `npx expo start --dev-client`. Layout-only check in a browser:
+`npx expo start --web`.
 
 ## 4. Distribute to staff
 
@@ -95,6 +106,6 @@ list stay removed.
 | `src/queue.ts` | Photo processing and the persisted upload queue |
 | `src/useReceipts.ts` | Upload loop: retries on reconnect and when the app reopens |
 | `src/secureStorage.ts` | Chunked Keychain/Keystore storage |
-| `app.config.ts` | App identity, permissions text, config from environment |
+| `app.json`, `eas.json` | App identity and permissions text; build profiles and Dropbox settings |
 
 Checks: `npx tsc --noEmit`.
