@@ -12,9 +12,10 @@ import { deleteSecret, getSecret, setSecret } from './secureStorage';
 WebBrowser.maybeCompleteAuthSession();
 
 // Dropbox OAuth 2: authorization code + PKCE, public client (no app secret).
-// files.content.write: save photos into the app's own folder. account_info.read: show who is
+// files.content.write: save and delete photos in the app's own folder. files.metadata.read: see
+// which photos are still there (the laptop may have deleted some). account_info.read: show who is
 // signed in. token_access_type=offline gives a refresh token so the user stays signed in.
-export const SCOPES = ['account_info.read', 'files.content.write'];
+export const SCOPES = ['account_info.read', 'files.metadata.read', 'files.content.write'];
 
 const REFRESH_KEY = 'dbx.refresh';
 const PROFILE_KEY = 'dbx.profile';

@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  RefreshControl,
   Image,
   Modal,
   Platform,
@@ -117,7 +118,7 @@ function ReceiptRow({ r, onRetry, onRemove }: { r: Receipt; onRetry: () => void;
           <Text style={[styles.chipText, { color: s.color }]}>{s.label}</Text>
         </View>
         {r.status === 'failed' ? <Pill label="Retry" kind="link" onPress={onRetry} /> : null}
-        {r.status === 'failed' || r.status === 'waiting' ? <Pill label="Delete" kind="link" onPress={onRemove} /> : null}
+        {r.status !== 'uploading' ? <Pill label="Delete" kind="link" onPress={onRemove} /> : null}
       </View>
     </View>
   );
@@ -160,6 +161,30 @@ function MainScreen({ profile, onSignedOut, onSessionExpired }: {
   const net = useNetworkState();
   const [settings, setSettings] = useState(false);
   const [working, setWorking] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const refresh = async () => {
+    setRefreshing(true);
+    try {
+      await q.syncDeletions();
+      q.retry();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const deleteReceipt = (r: Receipt) => {
+    const where = r.status === 'uploaded'
+      ? 'It will be deleted from this phone and from Dropbox, and removed from Igloo Expense Manager on your laptop if it hasn’t been sent to Perk yet.'
+      : 'It will be deleted from this phone.';
+    confirm('Delete receipt?', `${where}\n\nThis can’t be undone.`, 'Delete', async () => {
+      try {
+        await q.remove(r.id);
+      } catch (e) {
+        Alert.alert('Couldn’t delete', e instanceof Error ? e.message : 'Please try again.');
+      }
+    });
+  };
   const offline = net.isConnected === false || net.isInternetReachable === false;
 
   const capture = async (fromLibrary: boolean) => {
@@ -205,6 +230,7 @@ function MainScreen({ profile, onSignedOut, onSessionExpired }: {
       </SafeAreaView>
 
       <FlatList
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.blue} />}
         data={q.items}
         keyExtractor={(r) => r.id}
         contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
@@ -243,7 +269,7 @@ function MainScreen({ profile, onSignedOut, onSessionExpired }: {
           <ReceiptRow
             r={item}
             onRetry={() => q.retry(item.id)}
-            onRemove={() => confirm('Delete receipt', 'Delete this photo from the phone? It hasn’t been uploaded.', 'Delete', () => q.remove(item.id))}
+            onRemove={() => deleteReceipt(item)}
           />
         )}
       />

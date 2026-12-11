@@ -486,6 +486,8 @@ class MainWindow(QMainWindow):
             self._find_phone_folder()
         if not self.phone_folder or self.busy:
             return
+        if self.phone_folder.is_dir():   # folder offline (Dropbox not running): don't treat files as deleted
+            self._drop_deleted_phone_receipts()
         seen = set(self.store.get(phone_inbox.PREF_SEEN, []) or [])
         new = phone_inbox.scan(self.phone_folder, seen, RECEIPT_TYPES)
         if not new:
@@ -550,21 +552,53 @@ class MainWindow(QMainWindow):
         self.status.showMessage(msg, 8000)
         return added
 
+    def _from_phone_unsent(self, it: ExpenseItem) -> bool:
+        """A phone receipt (in the synced Dropbox folder) that hasn't gone to Perk yet."""
+        return (not it.stage.in_perk and not it.perk_expense_id
+                and phone_inbox.is_inside(it.path, self.phone_folder))
+
     def remove_selected(self) -> None:
         targets = self.target_items()
         if not targets:
             return
         in_perk = [t for t in targets if t.stage.in_perk]
+        phone = [t for t in targets if self._from_phone_unsent(t)]
         text = f"Remove {len(targets)} receipt(s) from this list?"
+        if phone:
+            text = (f"Delete {len(targets)} receipt(s)?\n\n{len(phone)} came from your phone and haven't been sent "
+                    "to Perk: they are deleted from Dropbox and disappear from the phone app too. "
+                    "This can't be undone.")
         if in_perk:
             text += f"\n\n{len(in_perk)} already exist as drafts in Perk. They stay in Perk; delete them there if needed."
-        if QMessageBox.question(self, "Remove receipts", text) != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, "Delete receipts" if phone else "Remove receipts", text) != QMessageBox.StandardButton.Yes:
             return
+        failed = []
         for t in targets:
+            if t in phone:
+                try:
+                    os.remove(t.path)   # Dropbox syncs the deletion; the phone drops it on its next check
+                except FileNotFoundError:
+                    pass
+                except OSError as e:
+                    failed.append(f"{os.path.basename(t.path)}: {e.strerror or e}")
+                    continue
             self.items.remove(t)
             self.store.delete_item(t.id)
         self._refresh_table()
         self._select(-1)
+        if failed:
+            QMessageBox.warning(self, "Delete receipts", "Couldn't delete:\n" + "\n".join(failed))
+
+    def _drop_deleted_phone_receipts(self) -> None:
+        """Receipts deleted on the phone (gone from the Dropbox folder) leave the list too, if unsent."""
+        gone = [it for it in self.items if self._from_phone_unsent(it) and not os.path.exists(it.path)]
+        for it in gone:
+            self.items.remove(it)
+            self.store.delete_item(it.id)
+        if gone:
+            self._refresh_table()
+            self._select(-1)
+            self.status.showMessage(f"{len(gone)} receipt(s) deleted on your phone were removed.", 8000)
 
     # ------------------------------------------------------------------ edits
     def bulk_edit(self) -> None:

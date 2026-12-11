@@ -20,8 +20,15 @@ Phone: Take a Photo ──► Dropbox › Apps › Igloo Receipts ──(Dropbox
 - Signing out revokes the session and deletes the phone's copies and list. Receipts are
   tied to the account that took them, so on a shared phone nobody's photos go to someone else.
 
-Permissions asked: `account_info.read` (show who is signed in), `files.content.write`
-(save photos into the app folder).
+Permissions asked: `account_info.read` (show who is signed in), `files.metadata.read`
+(see which photos are still in the folder), `files.content.write` (save and delete photos
+in the app folder).
+
+**Deleting receipts.** Tap **Delete** on any receipt in the phone app (it warns that this
+can't be undone): the photo is deleted from the phone and from Dropbox, and Igloo Expense
+Manager drops it from its list if it hasn't been sent to Perk yet. Deleting an unsent phone
+receipt in Igloo Expense Manager (**Remove**) deletes it from Dropbox too, and the phone app
+drops it the next time it's opened (or pull down on the list to check now).
 
 ## 1. One-time: create the Dropbox app (5 minutes, no admin rights)
 
@@ -30,7 +37,8 @@ Permissions asked: `account_info.read` (show who is signed in), `files.content.w
    - API: **Scoped access**. Access: **App folder**.
    - Name: `Igloo Receipts` (names are unique across Dropbox; if it's taken, pick another
      and set `EXPO_PUBLIC_DROPBOX_APP_NAME`, or keep the folder name below).
-2. **Permissions** tab: tick `files.content.write` (and keep `account_info.read`) › **Submit**.
+2. **Permissions** tab: tick `files.metadata.read` and `files.content.write` (and keep
+   `account_info.read`) › **Submit**.
 3. **Settings** tab:
    - **App folder name**: `Igloo Receipts` (this is the folder the laptop watches).
    - **OAuth 2 › Redirect URIs**: add `iglooreceipts://auth`.

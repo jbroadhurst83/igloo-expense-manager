@@ -135,3 +135,58 @@ def test_phone_folder_found_once_it_appears(tmp_path, monkeypatch):
     assert w._phone_watch.directories() == [str(od / "Apps" / "Igloo Receipts")]
     w.close()
     app.processEvents()
+
+
+def test_delete_phone_receipts_both_ways(tmp_path, monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+    from PySide6.QtGui import QColor, QImage
+    from PySide6.QtWidgets import QMessageBox
+
+    from igloo_app import company
+    from igloo_app.models import Participant
+    from igloo_app.store import Store
+    from igloo_app.ui.main_window import MainWindow
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    class Svc:
+        def recent_open_draft_id(self):
+            return None
+
+    inbox = tmp_path / "Dropbox" / "Apps" / "Igloo Receipts"
+    inbox.mkdir(parents=True)
+    img = QImage(60, 90, QImage.Format.Format_RGB32)
+    t = time.time() - 60
+    for i, colour in enumerate(("white", "gray", "black")):
+        img.fill(QColor(colour))
+        img.save(str(inbox / f"r{i}.jpg"))
+        os.utime(inbox / f"r{i}.jpg", (t, t))
+    store = Store.for_user(tmp_path, "u1")
+    store.put(phone_inbox.PREF_FOLDER, str(inbox))
+    w = MainWindow(Svc(), store, company.load(tmp_path), Participant(email="me@x.com", name="Me"), "Me", lambda: None)
+    w.check_phone_folder()
+    assert len(w.items) == 3
+
+    # Deleted on the laptop: gone from the list and from Dropbox.
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: asked.append(a[2]) or QMessageBox.StandardButton.Yes)
+    target = next(i for i in w.items if i.path.endswith("r0.jpg"))
+    monkeypatch.setattr(w, "target_items", lambda: [target])
+    w.remove_selected()
+    assert "can't be undone" in asked[0]
+    assert not (inbox / "r0.jpg").exists() and len(w.items) == 2
+
+    # Sent to Perk: removing keeps the file.
+    sent = next(i for i in w.items if i.path.endswith("r1.jpg"))
+    sent.perk_expense_id = "exp1"
+    monkeypatch.setattr(w, "target_items", lambda: [sent])
+    w.remove_selected()
+    assert (inbox / "r1.jpg").exists() and len(w.items) == 1
+
+    # Deleted on the phone: the next scan drops it.
+    (inbox / "r2.jpg").unlink()
+    w.check_phone_folder()
+    assert w.items == []
+    w.close()
+    app.processEvents()

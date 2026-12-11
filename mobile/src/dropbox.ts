@@ -5,6 +5,7 @@ import { SignInRequired, accessToken } from './auth';
 // The Dropbox app uses "App folder" access: it can only see Dropbox/Apps/<app name>/,
 // and "/" in the API means that folder. Photos go straight into it.
 const UPLOAD = 'https://content.dropboxapi.com/2/files/upload';
+const API = 'https://api.dropboxapi.com/2/files';
 
 export class UploadError extends Error {
   constructor(
@@ -65,4 +66,60 @@ export async function uploadReceipt(localUri: string, name: string, _account: st
   } catch {
     return name;
   }
+}
+
+async function rpc(endpoint: string, body: object): Promise<{ status: number; json: any; text: string }> {
+  const call = async (token: string) => {
+    const r = await fetch(`${API}/${endpoint}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const text = await r.text();
+    let json: any = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      // error bodies can be plain text
+    }
+    return { status: r.status, json, text };
+  };
+  let res;
+  try {
+    res = await call(await accessToken());
+    if (res.status === 401) res = await call(await accessToken(true));
+  } catch (e) {
+    if (e instanceof SignInRequired) throw e;
+    throw new UploadError('No connection. Try again when you are back online.', true);
+  }
+  if (res.status === 401) throw new SignInRequired();
+  return res;
+}
+
+/**
+ * Every file in the app folder, including project and "Submitted" subfolders the laptop files
+ * receipts into, as lower-cased name → path. Null if Dropbox couldn't be asked.
+ */
+export async function listFiles(): Promise<Map<string, string> | null> {
+  const out = new Map<string, string>();
+  let res = await rpc('list_folder', { path: '', recursive: true, limit: 2000 });
+  for (;;) {
+    if (res.status !== 200 || !res.json) return null;
+    for (const e of res.json.entries ?? []) {
+      if (e['.tag'] === 'file') out.set(String(e.name).toLowerCase(), e.path_lower);
+    }
+    if (!res.json.has_more) return out;
+    res = await rpc('list_folder/continue', { cursor: res.json.cursor });
+  }
+}
+
+/** Delete a receipt from Dropbox wherever the laptop filed it. Already gone counts as done. */
+export async function deleteReceipt(name: string): Promise<void> {
+  const files = await listFiles();
+  if (!files) throw new UploadError("Couldn't reach Dropbox to delete it. Try again.", true);
+  const path = files.get(name.toLowerCase());
+  if (!path) return;
+  const res = await rpc('delete_v2', { path });
+  if (res.status === 200 || (res.status === 409 && res.text.includes('not_found'))) return;
+  throw explain(res.status, res.text);
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import * as Network from 'expo-network';
 import { SignInRequired } from './auth';
-import { UploadError, uploadReceipt } from './dropbox';
+import { UploadError, deleteReceipt, listFiles, uploadReceipt } from './dropbox';
 import { Receipt, deleteLocal, load, prepare, prune, save } from './queue';
 
 const RETRY_MS = 60_000;   // also retry waiting uploads every minute while the app is open
@@ -103,6 +103,29 @@ export function useReceipts(owner: string, onSignInRequired: () => void) {
   }, [commit, patch, onSignInRequired, owner]);
   self.current = processQueue;
 
+  /** Drop uploaded receipts that were deleted from Dropbox (e.g. on the laptop). */
+  const syncDeletions = useCallback(async () => {
+    await loaded.current;
+    if (!list.current.some((r) => r.status === 'uploaded')) return;
+    const at = epoch.current;
+    let files: Map<string, string> | null = null;
+    try {
+      files = await listFiles();
+    } catch {
+      return;   // offline or signed out: try again next time
+    }
+    if (!files || at !== epoch.current) return;
+    const gone = list.current.filter(
+      (r) => r.status === 'uploaded' && !files!.has((r.uploadedName || r.fileName).toLowerCase()),
+    );
+    if (!gone.length) return;
+    gone.forEach(deleteLocal);
+    const ids = new Set(gone.map((r) => r.id));
+    await commit(list.current.filter((r) => !ids.has(r.id)), at);
+  }, [commit]);
+  const syncRef = useRef(syncDeletions);
+  syncRef.current = syncDeletions;
+
   useEffect(() => {
     const at = epoch.current;
     (async () => {
@@ -114,8 +137,13 @@ export function useReceipts(owner: string, onSignInRequired: () => void) {
         setReady(true);
       }
       processQueue();
+      syncRef.current();
     })();
-    const appSub = AppState.addEventListener('change', (s) => s === 'active' && processQueue());
+    const appSub = AppState.addEventListener('change', (s) => {
+      if (s !== 'active') return;
+      processQueue();
+      syncRef.current();
+    });
     const netSub = Network.addNetworkStateListener((s) => s.isInternetReachable !== false && s.isConnected && processQueue());
     return () => {
       epoch.current++;
@@ -162,12 +190,26 @@ export function useReceipts(owner: string, onSignInRequired: () => void) {
     [commit, processQueue],
   );
 
+  /**
+   * Delete a receipt for good: from Dropbox (so the laptop drops it too, unless it's already
+   * gone to Perk) and from this phone. Throws if an uploaded receipt couldn't be deleted in Dropbox.
+   */
   const remove = useCallback(
     async (id: string) => {
       await loaded.current;
+      const at = epoch.current;
       const r = list.current.find((x) => x.id === id);
-      if (r) deleteLocal(r);
-      await commit(list.current.filter((x) => x.id !== id));
+      if (!r || r.status === 'uploading') return;
+      const name = r.uploadedName || r.fileName;
+      if (r.status === 'uploaded') {
+        await deleteReceipt(name);
+      } else {
+        // Not confirmed uploaded, but an earlier attempt may have reached Dropbox: tidy up if we can.
+        await deleteReceipt(name).catch(() => {});
+      }
+      if (at !== epoch.current) return;
+      deleteLocal(r);
+      await commit(list.current.filter((x) => x.id !== id), at);
     },
     [commit],
   );
@@ -181,5 +223,5 @@ export function useReceipts(owner: string, onSignInRequired: () => void) {
   }, [commit]);
 
   const pending = items.filter((r) => r.status !== 'uploaded').length;
-  return { items, ready, pending, add, retry, remove, clearAll };
+  return { items, ready, pending, add, retry, remove, clearAll, syncDeletions };
 }

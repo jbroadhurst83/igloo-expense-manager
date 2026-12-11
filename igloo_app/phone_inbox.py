@@ -84,3 +84,14 @@ def scan(folder: Path, seen: Iterable[str], exts: Iterable[str], now: float | No
         if k not in seen:
             found.append((st.st_mtime, p, k))
     return [(p, k) for _, p, k in sorted(found)]
+
+
+def is_inside(path: str | Path, folder: Path | None) -> bool:
+    """True if `path` is in `folder` (or a subfolder of it)."""
+    if not folder:
+        return False
+    try:
+        Path(os.path.abspath(path)).relative_to(os.path.abspath(folder))
+        return True
+    except ValueError:
+        return False
