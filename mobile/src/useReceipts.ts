@@ -40,8 +40,8 @@ export function useReceipts(owner: string, onSignInRequired: () => void) {
   );
 
   const patch = useCallback(
-    (id: string, change: Partial<Receipt>) =>
-      commit(list.current.map((r) => (r.id === id ? { ...r, ...change } : r))),
+    (id: string, change: Partial<Receipt>, at = epoch.current) =>
+      commit(list.current.map((r) => (r.id === id ? { ...r, ...change } : r)), at),
     [commit],
   );
 
@@ -67,22 +67,24 @@ export function useReceipts(owner: string, onSignInRequired: () => void) {
           .filter((r) => r.status === 'waiting')
           .sort((a, b) => a.createdAt - b.createdAt)[0];
         if (!next) break;
-        await patch(next.id, { status: 'uploading', error: undefined });
+        await patch(next.id, { status: 'uploading', error: undefined }, at);
         try {
           const name = await uploadReceipt(next.localUri, next.fileName, owner);
-          await patch(next.id, { status: 'uploaded', uploadedAt: Date.now(), uploadedName: name });
-          await commit(prune(list.current));
+          // Every save below carries this loop's epoch, so nothing is written after a sign-out.
+          if (at !== epoch.current) break;
+          await patch(next.id, { status: 'uploaded', uploadedAt: Date.now(), uploadedName: name }, at);
+          await commit(prune(list.current), at);
         } catch (e) {
           if (at !== epoch.current) break;   // signed out meanwhile: nothing to report
           if (e instanceof SignInRequired) {
-            await patch(next.id, { status: 'waiting' });
+            await patch(next.id, { status: 'waiting' }, at);
             onSignInRequired();
             break;
           }
           const retryable = e instanceof UploadError ? e.retryable : true;
           const message = e instanceof Error ? e.message : 'Upload failed.';
           // Offline or a busy server: leave it waiting for the next trigger; anything else needs a tap.
-          await patch(next.id, { status: retryable ? 'waiting' : 'failed', error: message });
+          await patch(next.id, { status: retryable ? 'waiting' : 'failed', error: message }, at);
           if (retryable) {
             backoff = true;
             break;
@@ -102,10 +104,11 @@ export function useReceipts(owner: string, onSignInRequired: () => void) {
   self.current = processQueue;
 
   useEffect(() => {
+    const at = epoch.current;
     (async () => {
       try {
         all.current = await load();
-        await commit(all.current.filter((r) => r.owner === owner));
+        await commit(all.current.filter((r) => r.owner === owner), at);
       } finally {
         gate.resolve();
         setReady(true);
