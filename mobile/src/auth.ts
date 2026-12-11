@@ -38,6 +38,8 @@ export class SignInRequired extends Error {
 
 // The access token lives in memory only; the refresh token is in the secure store.
 let access: { token: string; expiresAt: number } | null = null;
+// Bumped on every sign-in and sign-out: a refresh started under an earlier session is thrown away.
+let generation = 0;
 
 export async function signIn(): Promise<Profile> {
   const request = new AuthRequest({
@@ -69,6 +71,7 @@ export async function signIn(): Promise<Profile> {
   // profile next to another person's refresh token: drop the old token first, write the
   // profile, then the new token last (an interrupted write just means signing in again).
   const profile = await fetchProfile(tokens.accessToken);
+  generation++;
   access = null;
   await deleteSecret(REFRESH_KEY);
   await setSecret(PROFILE_KEY, JSON.stringify(profile));
@@ -103,24 +106,30 @@ export async function storedProfile(): Promise<Profile | null> {
 /** A valid Graph access token, refreshed when needed. `force` skips the cached one (after a 401). */
 export async function accessToken(force = false): Promise<string> {
   if (!force && access && access.expiresAt > Date.now()) return access.token;
+  const gen = generation;
   const refreshToken = await getSecret(REFRESH_KEY);
-  if (!refreshToken) throw new SignInRequired();
+  if (!refreshToken || gen !== generation) throw new SignInRequired();
+  let t;
   try {
-    const t = await refreshAsync({ clientId: config.clientId, refreshToken, scopes: SCOPES }, discovery());
-    await keep(t.accessToken, t.expiresIn, t.refreshToken);
-    return t.accessToken;
+    t = await refreshAsync({ clientId: config.clientId, refreshToken, scopes: SCOPES }, discovery());
   } catch (e: any) {
     // invalid_grant: expired, revoked or password changed. Anything else (offline) is retried later.
     const code = e?.code ?? e?.params?.error;
+    if (gen !== generation) throw new SignInRequired();
     if (code === 'invalid_grant' || code === 'interaction_required') {
       await signOut();
       throw new SignInRequired();
     }
     throw new Error('Could not reach Microsoft. Check your connection.');
   }
+  // Signed out (or someone else signed in) while this refresh was in flight: drop its tokens.
+  if (gen !== generation) throw new SignInRequired();
+  await keep(t.accessToken, t.expiresIn, t.refreshToken);
+  return t.accessToken;
 }
 
 export async function signOut(): Promise<void> {
+  generation++;
   access = null;
   await deleteSecret(REFRESH_KEY);
   await deleteSecret(PROFILE_KEY);

@@ -59,6 +59,7 @@ export function useReceipts(owner: string, defaultFolder: string, onSignInRequir
           await patch(next.id, { status: 'uploaded', uploadedAt: Date.now(), uploadedName: name });
           await commit(prune(list.current));
         } catch (e) {
+          if (at !== epoch.current) break;   // signed out meanwhile: nothing to report
           if (e instanceof SignInRequired) {
             await patch(next.id, { status: 'waiting' });
             onSignInRequired();
