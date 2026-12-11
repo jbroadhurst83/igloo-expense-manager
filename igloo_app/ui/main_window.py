@@ -6,7 +6,7 @@ import os
 from collections import defaultdict
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt
+from PySide6.QtCore import QEvent, QFileSystemWatcher, QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QFont, QFontMetrics, QPainter, QPen, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
@@ -18,7 +18,7 @@ from igloo_perk.config import logs_dir
 from ..company import CompanyConfig
 from ..models import ExpenseItem, FormOptions, Participant, Stage, sha256_file
 from ..service import RECEIPT_TYPES, PerkService
-from .. import projects
+from .. import phone_inbox, projects
 from ..store import UNCONFIRMED, Store
 from ..validation import validate
 from ..workflow import DuplicateReceipt, Workflow
@@ -166,6 +166,7 @@ class MainWindow(QMainWindow):
         self.form.set_options(self.fo)
         self.form.set_projects(self.projects)
         self.refresh_options()
+        self._init_phone_inbox()
 
     # ------------------------------------------------------------------ layout
     def _build_menu(self, user_label: str) -> None:
@@ -177,7 +178,8 @@ class MainWindow(QMainWindow):
             a.triggered.connect(fn)
             f.addAction(a)
         t = mb.addMenu("&Tools")
-        for text, fn in (("Projects (travel dates)…", self.edit_projects), ("Presets…", self.presets), ("Refresh Perk dropdowns", self.refresh_options),
+        for text, fn in (("Projects (travel dates)…", self.edit_projects), ("Phone receipts folder…", self.choose_phone_folder),
+                         ("Presets…", self.presets), ("Refresh Perk dropdowns", self.refresh_options),
                          ("Connection diagnostics", self.diagnostics)):
             a = QAction(text, self)
             a.triggered.connect(fn)
@@ -438,7 +440,56 @@ class MainWindow(QMainWindow):
         if d:
             self.add_paths([d])
 
-    def add_paths(self, paths: list[str]) -> None:
+    # ------------------------------------------------------------------ phone receipts (OneDrive)
+    def _init_phone_inbox(self) -> None:
+        self.phone_folder: Path | None = None
+        saved = self.store.get(phone_inbox.PREF_FOLDER)
+        if saved and Path(saved).is_dir():
+            self.phone_folder = Path(saved)
+        elif not saved:
+            self.phone_folder = phone_inbox.default_folder()
+        self._phone_watch = QFileSystemWatcher(self)
+        self._phone_watch.directoryChanged.connect(lambda _: QTimer.singleShot(
+            (phone_inbox.SETTLE_SECONDS + 1) * 1000, self.check_phone_folder))
+        self._phone_timer = QTimer(self)
+        self._phone_timer.setInterval(30_000)   # also catches files that were still settling
+        self._phone_timer.timeout.connect(self.check_phone_folder)
+        self._phone_timer.start()
+        self._watch_phone_folder()
+        QTimer.singleShot(0, self.check_phone_folder)
+
+    def _watch_phone_folder(self) -> None:
+        if self._phone_watch.directories():
+            self._phone_watch.removePaths(self._phone_watch.directories())
+        if self.phone_folder:
+            self._phone_watch.addPath(str(self.phone_folder))
+
+    def choose_phone_folder(self) -> None:
+        start = self.phone_folder or (phone_inbox.onedrive_roots() or [Path.home()])[0]
+        d = QFileDialog.getExistingDirectory(
+            self, "Folder the Igloo Receipts phone app saves to (in OneDrive)", str(start))
+        if not d:
+            return
+        self.phone_folder = Path(d)
+        self.store.put(phone_inbox.PREF_FOLDER, d)
+        self._watch_phone_folder()
+        self.check_phone_folder()
+        self.status.showMessage(f"Watching {d} for receipts from your phone.", 8000)
+
+    def check_phone_folder(self) -> None:
+        if not self.phone_folder or self.busy:
+            return
+        seen = set(self.store.get(phone_inbox.PREF_SEEN, []) or [])
+        new = phone_inbox.scan(self.phone_folder, seen, RECEIPT_TYPES)
+        if not new:
+            return
+        added = self.add_paths([str(p) for p, _ in new], source="your phone")
+        seen.update(k for _, k in new)
+        self.store.put(phone_inbox.PREF_SEEN, sorted(seen))
+        if added:
+            log.info("Imported %d receipt(s) from the phone folder", added)
+
+    def add_paths(self, paths: list[str], source: str = "") -> int:
         files: list[str] = []
         base: dict[str, str] = {}   # file -> folder it was imported from (project subfolders go there)
         for p in paths:
@@ -474,13 +525,20 @@ class MainWindow(QMainWindow):
             self.store.save_item(it)
             known.add(h)
             added += 1
-        self._refresh_table(keep_row=len(self.items) - 1 if added else None)
-        msg = f"Imported {added} receipt(s)."
+        if source:   # arrived in the background: don't move the selection away from what the user is editing
+            cur = self.table.currentIndex().row()
+            self._refresh_table(keep_row=cur if cur >= 0 else None)
+        else:
+            self._refresh_table(keep_row=len(self.items) - 1 if added else None)
+        msg = f"Imported {added} receipt(s)" + (f" from {source}." if source else ".")
+        if source and not added:
+            return 0
         if dup_local:
             msg += f" Skipped {dup_local} already in the list."
         if dup_perk:
             msg += f" {len(dup_perk)} were sent to Perk before and won't be sent again."
         self.status.showMessage(msg, 8000)
+        return added
 
     def remove_selected(self) -> None:
         targets = self.target_items()
