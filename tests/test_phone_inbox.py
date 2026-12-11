@@ -73,6 +73,21 @@ def test_main_window_imports_from_phone_folder(tmp_path):
     w = MainWindow(Svc(), store, company.load(tmp_path), Participant(email="me@x.com", name="Me"), "Me", lambda: None)
     w.check_phone_folder()
     assert [os.path.basename(i.path) for i in w.items] == ["receipt-1.jpg"]
+    # A file that can't be read yet is retried on the next scan.
+    import igloo_app.ui.main_window as mw
+    late = inbox / "receipt-2.jpg"
+    img.fill(QColor("gray"))
+    img.save(str(late))
+    os.utime(late, (t, t))
+    real = mw.sha256_file
+    mw.sha256_file = lambda f: (_ for _ in ()).throw(OSError("locked")) if f.endswith("receipt-2.jpg") else real(f)
+    try:
+        w.check_phone_folder()
+    finally:
+        mw.sha256_file = real
+    assert len(w.items) == 1
+    w.check_phone_folder()
+    assert sorted(os.path.basename(i.path) for i in w.items) == ["receipt-1.jpg", "receipt-2.jpg"]
     # Removed by the user: stays removed on the next scan.
     w.items.clear()
     w.check_phone_folder()

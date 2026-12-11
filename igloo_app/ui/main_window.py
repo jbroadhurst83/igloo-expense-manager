@@ -443,6 +443,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ phone receipts (OneDrive)
     def _init_phone_inbox(self) -> None:
         self.phone_folder: Path | None = None
+        self._unreadable: set[str] = set()   # files a phone-folder scan couldn't read yet
         saved = self.store.get(phone_inbox.PREF_FOLDER)
         if saved and Path(saved).is_dir():
             self.phone_folder = Path(saved)
@@ -483,8 +484,10 @@ class MainWindow(QMainWindow):
         new = phone_inbox.scan(self.phone_folder, seen, RECEIPT_TYPES)
         if not new:
             return
+        self._unreadable.clear()
         added = self.add_paths([str(p) for p, _ in new], source="your phone")
-        seen.update(k for _, k in new)
+        # A file that couldn't be read yet (still downloading, locked) is tried again next scan.
+        seen.update(k for p, k in new if str(p) not in self._unreadable)
         self.store.put(phone_inbox.PREF_SEEN, sorted(seen))
         if added:
             log.info("Imported %d receipt(s) from the phone folder", added)
@@ -508,6 +511,7 @@ class MainWindow(QMainWindow):
             try:
                 h = sha256_file(f)
             except OSError:
+                self._unreadable.add(f)
                 continue
             if h in known:
                 dup_local += 1

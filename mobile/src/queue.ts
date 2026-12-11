@@ -16,6 +16,7 @@ export type Receipt = {
   error?: string;
   uploadedAt?: number;
   uploadedName?: string;
+  owner: string;           // Microsoft account that took it; only uploaded to that account's OneDrive
 };
 
 const KEY = 'receipts.queue.v1';
@@ -59,6 +60,7 @@ export async function prepare(
   height: number,
   takenAt: Date,
   existing: Receipt[],
+  owner: string,
 ): Promise<Receipt> {
   const ctx = ImageManipulator.manipulate(sourceUri);
   if (Math.max(width, height) > LONG_EDGE) {
@@ -84,6 +86,7 @@ export async function prepare(
     localUri,
     createdAt: takenAt.getTime(),
     status: 'waiting',
+    owner,
   };
 }
 

@@ -177,7 +177,7 @@ function Settings({ visible, onClose, profile, folder, onFolder, onSignOut, pend
 function MainScreen({ profile, onSignedOut, onSessionExpired }: {
   profile: Profile; onSignedOut: () => void; onSessionExpired: () => void;
 }) {
-  const q = useReceipts(config.defaultFolder, onSessionExpired);
+  const q = useReceipts(profile.email.toLowerCase() || profile.name, config.defaultFolder, onSessionExpired);
   const net = useNetworkState();
   const [settings, setSettings] = useState(false);
   const [working, setWorking] = useState(false);

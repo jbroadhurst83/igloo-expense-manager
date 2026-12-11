@@ -6,9 +6,13 @@ import { SignInRequired } from './auth';
 import { UploadError, uploadReceipt } from './graph';
 import { Receipt, deleteLocal, load, prepare, prune, save } from './queue';
 
-const FOLDER_KEY = 'onedrive.folder';
 
-export function useReceipts(defaultFolder: string, onSignInRequired: () => void) {
+
+/**
+ * The upload queue for the signed-in account (`owner`). Receipts taken under another account
+ * stay on the phone, hidden and never uploaded, until that person signs in again.
+ */
+export function useReceipts(owner: string, defaultFolder: string, onSignInRequired: () => void) {
   const [items, setItems] = useState<Receipt[]>([]);
   const [folder, setFolderState] = useState(defaultFolder);
   const [ready, setReady] = useState(false);
@@ -16,11 +20,18 @@ export function useReceipts(defaultFolder: string, onSignInRequired: () => void)
   const running = useRef(false);
   const folderRef = useRef(defaultFolder);
 
-  const commit = useCallback(async (next: Receipt[]) => {
-    list.current = next;
-    setItems(next);
-    await save(next);
-  }, []);
+  const folderKey = `onedrive.folder.${owner}`;
+  const all = useRef<Receipt[]>([]);   // every account's receipts, as persisted
+
+  const commit = useCallback(
+    async (next: Receipt[]) => {
+      list.current = next;
+      all.current = [...all.current.filter((r) => r.owner !== owner), ...next];
+      setItems(next);
+      await save(all.current);
+    },
+    [owner],
+  );
 
   const patch = useCallback(
     (id: string, change: Partial<Receipt>) =>
@@ -62,12 +73,13 @@ export function useReceipts(defaultFolder: string, onSignInRequired: () => void)
 
   useEffect(() => {
     (async () => {
-      const saved = await AsyncStorage.getItem(FOLDER_KEY);
+      const saved = await AsyncStorage.getItem(folderKey);
       if (saved) {
         folderRef.current = saved;
         setFolderState(saved);
       }
-      await commit(await load());
+      all.current = await load();
+      await commit(all.current.filter((r) => r.owner === owner));
       setReady(true);
       processQueue();
     })();
@@ -77,19 +89,18 @@ export function useReceipts(defaultFolder: string, onSignInRequired: () => void)
       appSub.remove();
       netSub.remove();
     };
-  }, [commit, processQueue]);
+  }, [commit, processQueue, owner, folderKey]);
 
   const add = useCallback(
     async (photos: { uri: string; width: number; height: number }[]) => {
-      let current = list.current;
       for (const p of photos) {
-        const r = await prepare(p.uri, p.width, p.height, new Date(), current);
-        current = [r, ...current];
-        await commit(current);
+        const r = await prepare(p.uri, p.width, p.height, new Date(), all.current, owner);
+        // Merge into the latest list: an upload may have finished while the photo was being prepared.
+        await commit([r, ...list.current]);
       }
       processQueue();
     },
-    [commit, processQueue],
+    [commit, processQueue, owner],
   );
 
   const retry = useCallback(
@@ -118,17 +129,17 @@ export function useReceipts(defaultFolder: string, onSignInRequired: () => void)
   const setFolder = useCallback(async (f: string) => {
     folderRef.current = f;
     setFolderState(f);
-    await AsyncStorage.setItem(FOLDER_KEY, f);
-  }, []);
+    await AsyncStorage.setItem(folderKey, f);
+  }, [folderKey]);
 
   /** Sign-out: nothing of this person's stays on the phone. */
   const clearAll = useCallback(async () => {
     list.current.forEach(deleteLocal);
     await commit([]);
-    await AsyncStorage.removeItem(FOLDER_KEY);
+    await AsyncStorage.removeItem(folderKey);
     folderRef.current = defaultFolder;
     setFolderState(defaultFolder);
-  }, [commit, defaultFolder]);
+  }, [commit, defaultFolder, folderKey]);
 
   const pending = items.filter((r) => r.status !== 'uploaded').length;
   return { items, folder, ready, pending, add, retry, remove, setFolder, clearAll };
