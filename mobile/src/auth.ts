@@ -65,9 +65,14 @@ export async function signIn(): Promise<Profile> {
     },
     discovery(),
   );
-  await keep(tokens.accessToken, tokens.expiresIn, tokens.refreshToken);
+  // Know whose account this is before storing anything, and never leave one person's
+  // profile next to another person's refresh token: drop the old token first, write the
+  // profile, then the new token last (an interrupted write just means signing in again).
   const profile = await fetchProfile(tokens.accessToken);
+  access = null;
+  await deleteSecret(REFRESH_KEY);
   await setSecret(PROFILE_KEY, JSON.stringify(profile));
+  await keep(tokens.accessToken, tokens.expiresIn, tokens.refreshToken);
   return profile;
 }
 

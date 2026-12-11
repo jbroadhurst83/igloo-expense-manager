@@ -100,16 +100,20 @@ export function useReceipts(owner: string, defaultFolder: string, onSignInRequir
   const add = useCallback(
     async (photos: { uri: string; width: number; height: number }[]) => {
       const at = epoch.current;
-      for (const p of photos) {
-        const r = await prepare(p.uri, p.width, p.height, new Date(), all.current, owner);
-        if (at !== epoch.current) {   // signed out meanwhile: drop it
-          deleteLocal(r);
-          return;
+      try {
+        for (const p of photos) {
+          const r = await prepare(p.uri, p.width, p.height, new Date(), all.current, owner);
+          if (at !== epoch.current) {   // signed out meanwhile: drop it
+            deleteLocal(r);
+            return;
+          }
+          // Merge into the latest list: an upload may have finished while the photo was being prepared.
+          await commit([r, ...list.current], at);
         }
-        // Merge into the latest list: an upload may have finished while the photo was being prepared.
-        await commit([r, ...list.current], at);
+      } finally {
+        // Upload whatever was saved, even if a later photo in the batch failed.
+        if (at === epoch.current) processQueue();
       }
-      processQueue();
     },
     [commit, processQueue, owner],
   );

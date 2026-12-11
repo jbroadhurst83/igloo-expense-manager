@@ -94,3 +94,31 @@ def test_main_window_imports_from_phone_folder(tmp_path):
     assert w.items == []
     w.close()
     app.processEvents()
+
+
+def test_phone_folder_found_once_it_appears(tmp_path, monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+    from igloo_app import company
+    from igloo_app.models import Participant
+    from igloo_app.store import Store
+    from igloo_app.ui.main_window import MainWindow
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    class Svc:
+        def recent_open_draft_id(self):
+            return None
+
+    od = tmp_path / "OneDrive"
+    od.mkdir()
+    monkeypatch.setenv("OneDriveCommercial", str(od))
+    w = MainWindow(Svc(), Store.for_user(tmp_path, "u1"), company.load(tmp_path),
+                   Participant(email="me@x.com", name="Me"), "Me", lambda: None)
+    assert w.phone_folder is None
+    (od / "Igloo Receipts").mkdir()                     # the phone's first upload syncs
+    w.check_phone_folder()
+    assert w.phone_folder == od / "Igloo Receipts"
+    assert w._phone_watch.directories() == [str(od / "Igloo Receipts")]
+    w.close()
+    app.processEvents()

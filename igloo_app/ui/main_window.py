@@ -444,11 +444,6 @@ class MainWindow(QMainWindow):
     def _init_phone_inbox(self) -> None:
         self.phone_folder: Path | None = None
         self._unreadable: set[str] = set()   # files a phone-folder scan couldn't read yet
-        saved = self.store.get(phone_inbox.PREF_FOLDER)
-        if saved and Path(saved).is_dir():
-            self.phone_folder = Path(saved)
-        elif not saved:
-            self.phone_folder = phone_inbox.default_folder()
         self._phone_watch = QFileSystemWatcher(self)
         self._phone_watch.directoryChanged.connect(lambda _: QTimer.singleShot(
             (phone_inbox.SETTLE_SECONDS + 1) * 1000, self.check_phone_folder))
@@ -456,8 +451,17 @@ class MainWindow(QMainWindow):
         self._phone_timer.setInterval(30_000)   # also catches files that were still settling
         self._phone_timer.timeout.connect(self.check_phone_folder)
         self._phone_timer.start()
-        self._watch_phone_folder()
+        self._find_phone_folder()
         QTimer.singleShot(0, self.check_phone_folder)
+
+    def _find_phone_folder(self) -> None:
+        """Saved folder, else OneDrive\\Igloo Receipts. Re-run while missing: it appears after the
+        phone's first upload syncs, and a saved folder can be offline for a while."""
+        saved = self.store.get(phone_inbox.PREF_FOLDER)
+        found = Path(saved) if saved and Path(saved).is_dir() else (None if saved else phone_inbox.default_folder())
+        if found != self.phone_folder:
+            self.phone_folder = found
+            self._watch_phone_folder()
 
     def _watch_phone_folder(self) -> None:
         if self._phone_watch.directories():
@@ -478,6 +482,8 @@ class MainWindow(QMainWindow):
         self.status.showMessage(f"Watching {d} for receipts from your phone.", 8000)
 
     def check_phone_folder(self) -> None:
+        if not self.phone_folder or not self.phone_folder.is_dir():
+            self._find_phone_folder()
         if not self.phone_folder or self.busy:
             return
         seen = set(self.store.get(phone_inbox.PREF_SEEN, []) or [])
