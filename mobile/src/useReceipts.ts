@@ -23,7 +23,10 @@ export function useReceipts(owner: string, defaultFolder: string, onSignInRequir
   const folderRef = useRef(defaultFolder);
 
   const folderKey = `onedrive.folder.${owner}`;
-  const all = useRef<Receipt[]>([]);   // every account's receipts, as persisted
+  const all = useRef<Receipt[]>([]);
+  // Resolves once the saved queue is loaded; user actions wait for it so they never save over it.
+  const loadedResolve = useRef<() => void>(() => {});
+  const loaded = useRef(new Promise<void>((res) => (loadedResolve.current = res)));   // every account's receipts, as persisted
 
   const commit = useCallback(
     async (next: Receipt[], at = epoch.current) => {
@@ -79,14 +82,18 @@ export function useReceipts(owner: string, defaultFolder: string, onSignInRequir
 
   useEffect(() => {
     (async () => {
-      const saved = await AsyncStorage.getItem(folderKey);
-      if (saved) {
-        folderRef.current = saved;
-        setFolderState(saved);
+      try {
+        const saved = await AsyncStorage.getItem(folderKey).catch(() => null);
+        if (saved) {
+          folderRef.current = saved;
+          setFolderState(saved);
+        }
+        all.current = await load();
+        await commit(all.current.filter((r) => r.owner === owner));
+      } finally {
+        loadedResolve.current();
+        setReady(true);
       }
-      all.current = await load();
-      await commit(all.current.filter((r) => r.owner === owner));
-      setReady(true);
       processQueue();
     })();
     const appSub = AppState.addEventListener('change', (s) => s === 'active' && processQueue());
@@ -100,6 +107,7 @@ export function useReceipts(owner: string, defaultFolder: string, onSignInRequir
 
   const add = useCallback(
     async (photos: { uri: string; width: number; height: number }[]) => {
+      await loaded.current;
       const at = epoch.current;
       try {
         for (const p of photos) {
@@ -121,6 +129,7 @@ export function useReceipts(owner: string, defaultFolder: string, onSignInRequir
 
   const retry = useCallback(
     async (id?: string) => {
+      await loaded.current;
       await commit(
         list.current.map((r) =>
           (id ? r.id === id : r.status === 'failed' || r.status === 'waiting')
@@ -135,6 +144,7 @@ export function useReceipts(owner: string, defaultFolder: string, onSignInRequir
 
   const remove = useCallback(
     async (id: string) => {
+      await loaded.current;
       const r = list.current.find((x) => x.id === id);
       if (r) deleteLocal(r);
       await commit(list.current.filter((x) => x.id !== id));
@@ -150,6 +160,7 @@ export function useReceipts(owner: string, defaultFolder: string, onSignInRequir
 
   /** Sign-out: nothing of this person's stays on the phone. */
   const clearAll = useCallback(async () => {
+    await loaded.current;
     list.current.forEach(deleteLocal);
     await commit([]);
     epoch.current++;
