@@ -118,3 +118,9 @@ receipts, any dated inside those dates get that Perk project and the project nam
 moves into a subfolder named after the project. Submitted receipts move into a `Submitted` subfolder.
 
 Design and field mapping: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Phone app (receipt photos)
+
+`mobile/` holds **Igloo Receipts**, an Android/iOS app that uploads receipt photos to the
+employee's Dropbox; the desktop app imports them from the synced folder
+(Tools › Phone receipts folder…). Setup: [mobile/README.md](mobile/README.md).

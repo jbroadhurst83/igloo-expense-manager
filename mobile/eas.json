@@ -1,0 +1,14 @@
+{
+  "cli": { "appVersionSource": "remote" },
+  "build": {
+    "base": {
+      "env": {
+        "EXPO_PUBLIC_DROPBOX_APP_KEY": "d0tgwp30sq3trwe",
+        "EXPO_PUBLIC_DROPBOX_APP_NAME": "Igloo Receipts"
+      }
+    },
+    "development": { "extends": "base", "developmentClient": true, "distribution": "internal" },
+    "preview": { "extends": "base", "distribution": "internal", "android": { "buildType": "apk" } },
+    "production": { "extends": "base", "autoIncrement": true }
+  }
+}

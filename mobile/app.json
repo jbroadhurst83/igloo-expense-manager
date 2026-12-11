@@ -1,0 +1,44 @@
+{
+  "expo": {
+    "name": "Igloo Receipts",
+    "slug": "igloo-receipts",
+    "scheme": "iglooreceipts",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "bundleIdentifier": "com.igloovision.receipts",
+      "supportsTablet": false,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Igloo Receipts uses the camera to photograph your receipts.",
+        "NSPhotoLibraryUsageDescription": "Igloo Receipts lets you pick receipt photos you already took."
+      }
+    },
+    "android": {
+      "package": "com.igloovision.receipts",
+      "adaptiveIcon": {
+        "backgroundColor": "#002032",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "blockedPermissions": ["android.permission.RECORD_AUDIO"]
+    },
+    "web": { "favicon": "./assets/favicon.png" },
+    "plugins": [
+      "expo-web-browser",
+      "expo-secure-store",
+      ["expo-splash-screen", { "image": "./assets/splash-icon.png", "backgroundColor": "#002032", "imageWidth": 160 }],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Igloo Receipts uses the camera to photograph your receipts.",
+          "photosPermission": "Igloo Receipts lets you pick receipt photos you already took.",
+          "microphonePermission": false
+        }
+      ]
+    ]
+  }
+}
