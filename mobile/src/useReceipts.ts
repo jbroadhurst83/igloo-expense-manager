@@ -5,6 +5,8 @@ import { SignInRequired } from './auth';
 import { UploadError, uploadReceipt } from './dropbox';
 import { Receipt, deleteLocal, load, prepare, prune, save } from './queue';
 
+const RETRY_MS = 60_000;   // also retry waiting uploads every minute while the app is open
+
 /**
  * The upload queue for the signed-in account (`owner`). Receipts taken under another account
  * stay on the phone, hidden and never uploaded, until that person signs in again.
@@ -43,10 +45,21 @@ export function useReceipts(owner: string, onSignInRequired: () => void) {
     [commit],
   );
 
+  const again = useRef(false);   // a trigger arrived while the loop was busy
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const self = useRef<() => void>(() => {});
+
   const processQueue = useCallback(async () => {
-    if (running.current) return;
+    if (running.current) {
+      again.current = true;
+      return;
+    }
     running.current = true;
+    again.current = false;
+    if (retryTimer.current) clearTimeout(retryTimer.current);
+    retryTimer.current = null;
     const at = epoch.current;
+    let backoff = false;
     try {
       for (;;) {
         if (at !== epoch.current) break;
@@ -70,13 +83,23 @@ export function useReceipts(owner: string, onSignInRequired: () => void) {
           const message = e instanceof Error ? e.message : 'Upload failed.';
           // Offline or a busy server: leave it waiting for the next trigger; anything else needs a tap.
           await patch(next.id, { status: retryable ? 'waiting' : 'failed', error: message });
-          if (retryable) break;
+          if (retryable) {
+            backoff = true;
+            break;
+          }
         }
       }
     } finally {
       running.current = false;
     }
+    if (at !== epoch.current) return;
+    if (again.current) {
+      self.current();   // e.g. the network came back while the last attempt was failing
+    } else if (backoff) {
+      retryTimer.current = setTimeout(() => self.current(), RETRY_MS);
+    }
   }, [commit, patch, onSignInRequired, owner]);
+  self.current = processQueue;
 
   useEffect(() => {
     (async () => {
@@ -93,6 +116,7 @@ export function useReceipts(owner: string, onSignInRequired: () => void) {
     const netSub = Network.addNetworkStateListener((s) => s.isInternetReachable !== false && s.isConnected && processQueue());
     return () => {
       epoch.current++;
+      if (retryTimer.current) clearTimeout(retryTimer.current);
       appSub.remove();
       netSub.remove();
     };
