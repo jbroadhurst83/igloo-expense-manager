@@ -872,5 +872,6 @@ class MainWindow(QMainWindow):
             self.on_sign_out()
 
     def closeEvent(self, e):  # noqa: N802
+        self.uber.stop()
         self.store.save_items(self.items)
         super().closeEvent(e)

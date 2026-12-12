@@ -73,7 +73,7 @@ NOT_RECEIPT_SUBJECT = re.compile(
     r"survey|rate your|newsletter|update to our|terms|privacy|code)\b", re.I)
 TOTAL = re.compile(
     r"\btotal\b[^0-9A-Z$€£₹]{0,20}(A\$|AU\$|AUD|US\$|USD|S\$|SGD|NZ\$|NZD|RM|MYR|₹|INR|€|EUR|£|GBP|CHF|\$)?\s*"
-    r"([0-9]{1,3}(?:[,][0-9]{3})*(?:\.[0-9]{2})|[0-9]+(?:\.[0-9]{2}))", re.I)
+    r"([0-9]{1,3}(?:[,.\u00a0 ][0-9]{3})*[.,][0-9]{2}|[0-9]+[.,][0-9]{2})(?![0-9])", re.I)
 CURRENCY = {
     "A$": "AUD", "AU$": "AUD", "AUD": "AUD", "US$": "USD", "USD": "USD", "S$": "SGD", "SGD": "SGD",
     "NZ$": "NZD", "NZD": "NZD", "RM": "MYR", "MYR": "MYR", "₹": "INR", "INR": "INR",
@@ -209,8 +209,6 @@ def classify(m: UberMail, rules: UberRules | None = None) -> Verdict:
         return Verdict(NOT_RECEIPT, "Not from Uber.", kind)
     if NOT_RECEIPT_SUBJECT.search(m.subject) and not RECEIPT_SUBJECT.search(m.subject):
         return Verdict(NOT_RECEIPT, "Uber email that isn't a receipt.", kind)
-    if amount is None:
-        return Verdict(NOT_RECEIPT, "No total found, so not a receipt.", kind)
     for phrase in rules.ignore_phrases:
         text = text.replace(phrase.lower(), " ")
     personal = [p for p in rules.personal_markers if p.lower() in text]
@@ -218,6 +216,8 @@ def classify(m: UberMail, rules: UberRules | None = None) -> Verdict:
     name = subject_profile(m.subject)
     if name:
         (personal if name.lower() == "personal" else business).append(f"[{name}]")
+    if amount is None and not business:   # a business receipt in an unexpected format is still kept
+        return Verdict(NOT_RECEIPT, "No total found, so not a receipt.", kind)
     if personal and not business:
         return Verdict(PERSONAL, f"Says “{personal[0]}”.", kind, amount, currency)
     if business and not personal:
@@ -227,12 +227,18 @@ def classify(m: UberMail, rules: UberRules | None = None) -> Verdict:
     return Verdict(UNSURE, "Doesn't say which Uber profile was used.", kind, amount, currency)
 
 
+def parse_amount(num: str) -> float:
+    """'1,234.50', '1.234,50', '34,27' -> float. The last separator before two digits is the decimal mark."""
+    whole, frac = num[:-3], num[-2:]
+    return float(re.sub(r"[^0-9]", "", whole) + "." + frac)
+
+
 def find_total(text: str, default_currency: str = "AUD") -> tuple[float | None, str]:
     """Largest 'Total' on the receipt (the grand total, not a subtotal line)."""
     best: tuple[float | None, str] = (None, "")
     for sym, num in TOTAL.findall(_normalise(text, lower=False)):
         try:
-            v = float(num.replace(",", ""))
+            v = parse_amount(num)
         except ValueError:
             continue
         cur = CURRENCY.get(sym.upper() if sym and sym.isalpha() else sym, default_currency) if sym else default_currency

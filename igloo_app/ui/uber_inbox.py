@@ -60,6 +60,7 @@ class UberInbox(QObject):
         self.last_summary = ""
         self._pending: set[str] = set()      # keys being rendered
         self._reserved: set[Path] = set()    # PDF paths promised to renders still running
+        self._stopped = False
         self._outlook_running = False
         self._batch: dict[str, int] = {}
         self._watch = QFileSystemWatcher(self)
@@ -90,7 +91,17 @@ class UberInbox(QObject):
         self.store.put(PREF_DAYS, max(1, min(int(days), 365)))
         self.start()
 
+    def stop(self) -> None:
+        """Window closing (quit or sign-out): stop watching; renders still running import nothing."""
+        self._stopped = True
+        self._folder_timer.stop()
+        self._outlook_timer.stop()
+        if self._watch.directories():
+            self._watch.removePaths(self._watch.directories())
+
     def start(self) -> None:
+        if self._stopped:
+            return
         self._folder_timer.stop()
         self._outlook_timer.stop()
         if self._watch.directories():
@@ -118,7 +129,7 @@ class UberInbox(QObject):
 
     # ------------------------------------------------------------------ sources
     def check_folder(self) -> None:
-        if not self.enabled:
+        if self._stopped or not self.enabled:
             return
         if not self.folder or not self.folder.is_dir() or not self._watch.directories():
             self._find_folder()
@@ -147,6 +158,8 @@ class UberInbox(QObject):
         self.handle(mails, source="Dropbox")
 
     def check_outlook(self, manual: bool = True) -> None:
+        if self._stopped:
+            return
         if self._outlook_running or not outlook_mail.available():
             if manual and not outlook_mail.available():
                 self.notify("Classic Outlook isn't on this PC. Use the Power Automate flow, or import saved emails.")
@@ -155,6 +168,8 @@ class UberInbox(QObject):
 
         def done(mails):
             self._outlook_running = False
+            if self._stopped:
+                return
             self.handle([(m, None) for m in mails], source="Outlook", manual=manual)
 
         def failed(e):
@@ -235,6 +250,8 @@ class UberInbox(QObject):
                   copy_path: Path | None) -> None:
         self._pending.discard(key)
         self._reserved.discard(path)
+        if self._stopped:   # window closed meanwhile: nothing recorded, so the next start retries it
+            return
         if not ok:
             log.warning("Uber email could not be turned into a PDF")
             self.notify("An Uber email couldn't be turned into a receipt. It will be tried again on the next check.")

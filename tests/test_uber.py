@@ -305,3 +305,27 @@ def test_folder_receipt_interrupted_mid_render_is_retried(app, tmp_path):
     w2.uber.check_folder()
     assert pump(app, lambda: len(w2.items) == 1)
     w2.close()
+
+
+def test_decimal_comma_totals_and_business_without_total():
+    assert uber_mail.find_total("Total €34,27", "AUD") == (34.27, "EUR")
+    assert uber_mail.find_total("Total €1.234,50") == (1234.5, "EUR")
+    assert uber_mail.find_total("Total $1,234.50") == (1234.5, "AUD")
+    v = uber_mail.classify(mail("<p>Trip type</p><p>Business</p><p>Amount due: see app</p>",
+                                subject="Your Thursday trip"))
+    assert v.status == BUSINESS and v.amount is None
+
+
+def test_closed_window_imports_nothing_more(app, tmp_path):
+    w, _ = _window(tmp_path)
+    w.uber.renderer = r = DeferredRenderer()
+    folder = tmp_path / "Uber receipts"
+    folder.mkdir()
+    _write(folder, "a.eml", eml(BUSINESS_HTML, mid="<q@uber.com>"))
+    w.uber.configure(True, str(folder), False, 60)
+    w.uber.check_folder()
+    w.close()                                                    # sign out while rendering
+    r.flush()
+    assert w.items == [] and (folder / "a.eml").exists()
+    w.uber.check_folder()
+    assert not r.queue

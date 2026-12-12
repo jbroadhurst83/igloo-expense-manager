@@ -44,6 +44,7 @@ class MailRenderer(QObject):
         self._queue: deque[tuple[str, Path, Done]] = deque()
         self._page = None
         self._current: tuple[str, Path, Done] | None = None
+        self._job = 0   # bumped per render, so a late callback from an earlier one is ignored
         self._timer = QTimer(self, singleShot=True, interval=LOAD_TIMEOUT_MS)
         self._timer.timeout.connect(lambda: self._finish(False))
 
@@ -74,6 +75,7 @@ class MailRenderer(QObject):
         if self._current is not None or not self._queue:
             return
         self._current = self._queue.popleft()
+        self._job += 1
         html, out, _ = self._current
         try:
             page = self._ensure_page()
@@ -94,8 +96,10 @@ class MailRenderer(QObject):
         out.parent.mkdir(parents=True, exist_ok=True)
         layout = QPageLayout(QPageSize(QPageSize.PageSizeId.A4), QPageLayout.Orientation.Portrait,
                              QMarginsF(10, 10, 10, 10), QPageLayout.Unit.Millimeter)
-        # Images may still be arriving: give them a moment, then print.
-        QTimer.singleShot(1500, lambda: self._page.printToPdf(str(out), layout) if self._current else None)
+        # Images may still be arriving: give them a moment, then print, unless this job has ended.
+        job = self._job
+        QTimer.singleShot(1500, lambda: self._page.printToPdf(str(out), layout)
+                          if self._current and self._job == job else None)
 
     def _printed(self, path: str, ok: bool) -> None:
         if self._current and Path(path) == self._current[1]:
