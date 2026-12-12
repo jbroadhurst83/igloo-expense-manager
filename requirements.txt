@@ -2,3 +2,5 @@ httpx>=0.27,<1
 keyring>=25
 cryptography>=42
 PySide6>=6.8
+extract-msg>=0.48          # Outlook .msg files (Uber receipt emails dragged out of classic Outlook)
+pywin32>=306; sys_platform == "win32"   # read Uber emails from classic Outlook on the same PC
