@@ -87,6 +87,9 @@ class MailRenderer(QObject):
     def _loaded(self, ok: bool) -> None:
         if self._current is None:
             return
+        if not ok:   # e.g. too large for setHtml: never print an empty or error page as a receipt
+            self._finish(False)
+            return
         _, out, _ = self._current
         out.parent.mkdir(parents=True, exist_ok=True)
         layout = QPageLayout(QPageSize(QPageSize.PageSizeId.A4), QPageLayout.Orientation.Portrait,

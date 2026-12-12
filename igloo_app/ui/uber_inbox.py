@@ -128,7 +128,11 @@ class UberInbox(QObject):
         new = phone_inbox.scan(self.folder, seen, uber_mail.MAIL_TYPES)
         if not new:
             return
+        # Only unreadable files are remembered here. Readable ones leave the top of the folder once
+        # handled (imported -> "Imported", personal -> deleted), and the email's own key in PREF_SEEN
+        # stops a repeat, so a receipt still rendering when the app closes is picked up next time.
         mails: list[tuple[UberMail, Path | None]] = []
+        bad = False
         for p, k in new:
             try:
                 mails.append((uber_mail.read_file(p), p))
@@ -136,8 +140,10 @@ class UberInbox(QObject):
                 continue   # still syncing: next scan
             except Exception:
                 log.warning("An email file in the Uber folder couldn't be read")
-            seen.add(k)
-        self.store.put(PREF_FOLDER_SEEN, sorted(seen))
+                seen.add(k)
+                bad = True
+        if bad:
+            self.store.put(PREF_FOLDER_SEEN, sorted(seen))
         self.handle(mails, source="Dropbox")
 
     def check_outlook(self, manual: bool = True) -> None:
@@ -186,8 +192,11 @@ class UberInbox(QObject):
             key = m.key
             if key in self._pending or (key in seen and not reimport):
                 counts["dupe"] += 1
-                if copy_path and seen.get(key) in (PERSONAL, NOT_RECEIPT):
-                    _delete_copy(copy_path)
+                if copy_path and key not in self._pending:
+                    if seen.get(key) in (PERSONAL, NOT_RECEIPT):
+                        _delete_copy(copy_path)
+                    else:
+                        _file_away(copy_path)
                 continue
             if key in self.known_keys():
                 counts["dupe"] += 1
@@ -229,11 +238,7 @@ class UberInbox(QObject):
         if not ok:
             log.warning("Uber email could not be turned into a PDF")
             self.notify("An Uber email couldn't be turned into a receipt. It will be tried again on the next check.")
-            if copy_path:   # forget the file so the next folder scan retries it
-                seen = set(self.store.get(PREF_FOLDER_SEEN, []) or [])
-                seen = {k for k in seen if not k.startswith(phone_inbox.file_key(copy_path, 0).rsplit("|", 1)[0] + "|")}
-                self.store.put(PREF_FOLDER_SEEN, sorted(seen))
-            return
+            return   # nothing recorded: the next check tries this email again
 
         def prepare(it: ExpenseItem) -> None:
             it.source_key = key

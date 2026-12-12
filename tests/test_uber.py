@@ -280,3 +280,28 @@ def test_folder_import_includes_emails_and_check_now_keeps_dedupe(app, tmp_path)
 def test_outlook_skip_key_matches_mail_key():
     m = mail(BUSINESS_HTML, mid="<Abc@Uber.com>")
     assert uber_mail.UberMail.key_for("<Abc@Uber.com>") == m.key
+
+
+def test_gateway_subject_labels_are_not_profiles():
+    pers = mail(REAL_PERSONAL_HTML, subject="[EXTERNAL] [Personal] Your Thursday evening trip with Uber")
+    assert uber_mail.classify(pers).status == PERSONAL
+    assert uber_mail.subject_profile("[External] Your trip") == ""
+    assert uber_mail.subject_profile("[EXT] [Acme Pty Ltd] Your trip") == "Acme Pty Ltd"
+    assert uber_mail.classify(mail(UNSURE_HTML, subject="[EXTERNAL] Your Thursday trip")).status == UNSURE
+
+
+def test_folder_receipt_interrupted_mid_render_is_retried(app, tmp_path):
+    w, store = _window(tmp_path)
+    w.uber.renderer = DeferredRenderer()                         # app "closes" before the render finishes
+    folder = tmp_path / "Uber receipts"
+    folder.mkdir()
+    _write(folder, "a.eml", eml(BUSINESS_HTML, mid="<z@uber.com>"))
+    w.uber.configure(True, str(folder), False, 60)
+    w.uber.check_folder()
+    assert len(w.items) == 0
+    w.close()
+    w2, _ = _window(tmp_path)                                    # next start
+    w2.uber.configure(True, str(folder), False, 60)
+    w2.uber.check_folder()
+    assert pump(app, lambda: len(w2.items) == 1)
+    w2.close()

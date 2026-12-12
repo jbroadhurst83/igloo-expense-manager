@@ -45,7 +45,20 @@ DEFAULT_BUSINESS_MARKERS = [
 DEFAULT_PERSONAL_MARKERS = ["trip type personal", "order type personal", "personal profile", "profile: personal"]
 # Uber puts the profile name in front of the subject: "[Igloo Vision] Your Thursday afternoon trip with Uber",
 # "[Personal] Your Thursday evening trip with Uber".
-SUBJECT_PROFILE = re.compile(r"^\s*\[([^\]]{1,60})\]")
+SUBJECT_TAGS = re.compile(r"^\s*((?:\[[^\]]{1,60}\]\s*)+)")
+# Labels mail systems add in front of subjects; never an Uber profile name.
+GATEWAY_LABELS = {"external", "ext", "external email", "external sender", "caution", "warning", "spam",
+                  "suspicious", "suspected spam", "phishing", "bulk", "fw", "fwd", "secure", "encrypt"}
+
+
+def subject_profile(subject: str) -> str:
+    """Uber's profile name from the subject prefix, skipping labels a mail gateway put in front."""
+    m = SUBJECT_TAGS.match(subject or "")
+    if not m:
+        return ""
+    tags = [t.strip() for t in re.findall(r"\[([^\]]{1,60})\]", m.group(1))]
+    tags = [t for t in tags if t.lower().strip(" :!") not in GATEWAY_LABELS]
+    return tags[-1] if tags else ""
 # Footer/marketing lines that mention Uber for Business on personal receipts too. Removed first.
 DEFAULT_IGNORE_PHRASES = [
     "try uber for business", "learn more about uber for business", "sign up for uber for business",
@@ -202,9 +215,8 @@ def classify(m: UberMail, rules: UberRules | None = None) -> Verdict:
         text = text.replace(phrase.lower(), " ")
     personal = [p for p in rules.personal_markers if p.lower() in text]
     business = [b for b in rules.business_markers if b.lower() in text]
-    profile = SUBJECT_PROFILE.match(m.subject)
-    if profile:
-        name = profile.group(1).strip()
+    name = subject_profile(m.subject)
+    if name:
         (personal if name.lower() == "personal" else business).append(f"[{name}]")
     if personal and not business:
         return Verdict(PERSONAL, f"Says “{personal[0]}”.", kind, amount, currency)
