@@ -20,7 +20,7 @@ from . import company
 from .models import Participant
 from .service import PerkService
 from .store import Store
-from .ui import theme, worker
+from .ui import mail_render, theme, worker
 from .ui.login import LoginWindow, friendly_auth_error
 from .ui.main_window import MainWindow
 
@@ -117,6 +117,7 @@ class Controller:
 
 def main() -> int:
     setup_logging()
+    mail_render.prepare_app()   # Uber emails -> PDF need the browser engine loaded before the app object
     app = QApplication(sys.argv)
     app.setApplicationName("Igloo Expense Manager")
     theme.apply(app)

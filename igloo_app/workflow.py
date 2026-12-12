@@ -173,7 +173,8 @@ class Workflow:
         if exp.get("comment"):
             take("comment", exp.get("comment"))
         item.expense_url = exp.get("expenseUrl", item.expense_url)
-        item.perk_warnings = [
+        kept = [w for w in item.perk_warnings if w.startswith("Uber receipt:")]   # our own, not Perk's
+        item.perk_warnings = kept + [
             "Perk flags this as a possible duplicate of an existing expense."
             if (n.get("code") == 15 or "Duplicate" in str(n.get("title", "")))
             else str(n.get("title", "Perk notification"))
@@ -190,8 +191,9 @@ class Workflow:
         if not fo:
             return
         for tf in self.cfg.tag_fields:
-            if tf.default_option_name and not item.tags.get(tf.dimension):
-                opt = next((o for o in fo.tags.get(tf.dimension, []) if o.name == tf.default_option_name), None)
+            want = item.tag_names.get(tf.key) or tf.default_option_name
+            if want and not item.tags.get(tf.dimension):
+                opt = next((o for o in fo.tags.get(tf.dimension, []) if o.name == want), None)
                 if opt:
                     item.tags[tf.dimension] = opt.id
 

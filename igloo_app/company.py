@@ -12,6 +12,8 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .uber_mail import UberRules
+
 
 @dataclass
 class TagField:
@@ -29,6 +31,7 @@ class CompanyConfig:
     require_comment: bool = True
     require_category: bool = True
     require_cost_object: bool = True
+    uber: UberRules = field(default_factory=UberRules)   # business/personal wording, payment option
 
     def field(self, key: str) -> TagField | None:
         return next((f for f in self.tag_fields if f.key == key), None)
@@ -65,8 +68,9 @@ def load(data_dir: Path) -> CompanyConfig:
         return DEFAULT
     raw = json.loads(path.read_text(encoding="utf-8"))
     return CompanyConfig(
-        tag_fields=[TagField(**t) for t in raw.get("tag_fields", [])],
+        tag_fields=[TagField(**t) for t in raw.get("tag_fields", [])] or DEFAULT.tag_fields,
         require_comment=raw.get("require_comment", True),
         require_category=raw.get("require_category", True),
         require_cost_object=raw.get("require_cost_object", True),
+        uber=UberRules.from_dict(raw.get("uber")),
     )

@@ -104,3 +104,16 @@ Read-only probe on the test draft (Edge, persistent profile, Jesse signed in onc
 2. Map Igloo's five company fields to real schema fields; decide B vs D.
 3. With Jesse's explicit approval, create one test expense (sandbox if Perk provides one), upload a receipt, confirm it stays a draft, then delete or edit it.
 4. Then Phase 2: PySide6 app on top of `igloo_perk`.
+
+## Uber receipts (2026-12-12)
+
+- Uber doesn't feed Perk, and business receipts arrive as HTML emails (no PDF) at the work address.
+- Jesse uses Outlook on the web, so the app can't read the mailbox itself. Route: Power Automate flow
+  (new email → From contains uber.com → Export email (V2) → Dropbox Create file `.eml` in `/Uber receipts`).
+  No forwarding (M365 blocks external auto-forward by default) and no admin rights. Email to Dropbox rejected:
+  paid plans only and relies on forwarding.
+- App: `uber_mail.py` (parse .eml/.msg, business/personal/unsure, total, name), `outlook_mail.py` (classic Outlook
+  via COM, for colleagues), `ui/uber_inbox.py` (folder watch, Outlook timer, dedupe by Message-ID),
+  `ui/mail_render.py` (email → PDF with Qt WebEngine, JavaScript off), Tools › Uber receipts.
+- Business receipts get tag "Uber Business Account"; unsure ones import with a warning; personal copies deleted.
+- Filter wording is a best guess until checked against Jesse's real Uber emails. Set-up guide: docs/UBER_RECEIPTS.md.
