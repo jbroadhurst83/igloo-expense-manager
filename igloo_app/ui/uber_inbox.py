@@ -59,6 +59,7 @@ class UberInbox(QObject):
         self.folder: Path | None = None
         self.last_summary = ""
         self._pending: set[str] = set()      # keys being rendered
+        self._reserved: set[Path] = set()    # PDF paths promised to renders still running
         self._outlook_running = False
         self._batch: dict[str, int] = {}
         self._watch = QFileSystemWatcher(self)
@@ -158,7 +159,8 @@ class UberInbox(QObject):
             if manual:
                 self.notify("Couldn't read Outlook. Is classic Outlook installed and signed in?")
 
-        worker.run(outlook_mail.fetch, self.days, self.rules.sender_domains, manual,
+        handled = frozenset((self.store.get(PREF_SEEN, {}) or {}).keys()) | frozenset(self.known_keys())
+        worker.run(outlook_mail.fetch, self.days, self.rules.sender_domains, manual, handled,
                    on_done=done, on_failed=failed)
 
     def import_files(self, paths: list[str]) -> None:
@@ -170,15 +172,19 @@ class UberInbox(QObject):
             except Exception:
                 log.warning("An email file couldn't be read")
                 self.notify(f"Couldn't read {os.path.basename(p)} as an email.")
-        self.handle(mails, source="email files", manual=True)
+        self.handle(mails, source="email files", manual=True, reimport=True)
 
     # ------------------------------------------------------------------ deciding + rendering
-    def handle(self, mails: list[tuple[UberMail, Path | None]], source: str, manual: bool = False) -> None:
+    def handle(self, mails: list[tuple[UberMail, Path | None]], source: str, manual: bool = False,
+               reimport: bool = False) -> None:
+        """manual: the user asked, so report "nothing found". reimport: files the user picked themselves,
+        imported again even if handled before (a mailbox "Check now" still skips handled emails)."""
         seen: dict = self.store.get(PREF_SEEN, {}) or {}
+        updates: dict[str, str] = {}
         counts = {BUSINESS: 0, UNSURE: 0, PERSONAL: 0, NOT_RECEIPT: 0, "dupe": 0}
         for m, copy_path in mails:
             key = m.key
-            if key in self._pending or (key in seen and not manual):
+            if key in self._pending or (key in seen and not reimport):
                 counts["dupe"] += 1
                 if copy_path and seen.get(key) in (PERSONAL, NOT_RECEIPT):
                     _delete_copy(copy_path)
@@ -190,15 +196,19 @@ class UberInbox(QObject):
             counts[v.status] += 1
             log.info("Uber email from %s: %s (%s)", source, v.status, v.kind)
             if v.status in (PERSONAL, NOT_RECEIPT):
-                seen[key] = v.status
+                seen[key] = updates[key] = v.status
                 if copy_path:
                     _delete_copy(copy_path)   # a copy Power Automate made: the email itself stays in Outlook
                 continue
             self._pending.add(key)
-            out = uber_mail.unique_path(self.out_dir, uber_mail.receipt_name(m, v), key)
+            out = uber_mail.unique_path(self.out_dir, uber_mail.receipt_name(m, v), key, reserved=self._reserved)
+            self._reserved.add(out)
             self.renderer.render(uber_mail.print_html(m), out,
                                  lambda path, ok, m=m, v=v, key=key, cp=copy_path: self._rendered(path, ok, m, v, key, source, cp))
-        self.store.put(PREF_SEEN, seen)
+        if updates:   # merge: a render may already have recorded its own result meanwhile
+            fresh: dict = self.store.get(PREF_SEEN, {}) or {}
+            fresh.update(updates)
+            self.store.put(PREF_SEEN, fresh)
         parts = []
         if counts[BUSINESS] + counts[UNSURE]:
             parts.append(f"{counts[BUSINESS] + counts[UNSURE]} Uber receipt(s) found")
@@ -215,6 +225,7 @@ class UberInbox(QObject):
     def _rendered(self, path: Path, ok: bool, m: UberMail, v: uber_mail.Verdict, key: str, source: str,
                   copy_path: Path | None) -> None:
         self._pending.discard(key)
+        self._reserved.discard(path)
         if not ok:
             log.warning("Uber email could not be turned into a PDF")
             self.notify("An Uber email couldn't be turned into a receipt. It will be tried again on the next check.")

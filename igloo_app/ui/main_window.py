@@ -517,12 +517,6 @@ class MainWindow(QMainWindow):
         UberDialog(self.uber, self).exec()
 
     def add_paths(self, paths: list[str], source: str = "", prepare=None) -> int:
-        mails = [p for p in paths if os.path.isfile(p) and os.path.splitext(p)[1].lower() in uber_mail.MAIL_TYPES]
-        if mails:   # emails become PDF receipts first, then come back here
-            self.uber.import_files(mails)
-            paths = [p for p in paths if p not in mails]
-            if not paths:
-                return 0
         files: list[str] = []
         base: dict[str, str] = {}   # file -> folder it was imported from (project subfolders go there)
         for p in paths:
@@ -534,7 +528,12 @@ class MainWindow(QMainWindow):
             else:
                 files.append(p)
                 base[p] = os.path.dirname(p)
+        mails = [f for f in files if os.path.splitext(f)[1].lower() in uber_mail.MAIL_TYPES]
+        if mails:   # Uber emails (also inside imported folders) become PDF receipts first, then come back here
+            self.uber.import_files(mails)
         files = [f for f in files if os.path.splitext(f)[1].lower() in RECEIPT_TYPES]
+        if mails and not files:
+            return 0
         known = {it.sha256 for it in self.items}
         added, dup_local, dup_perk = 0, 0, []
         for f in files:

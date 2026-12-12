@@ -51,11 +51,13 @@ def dasl_filter(since: datetime, domains: list[str]) -> str:
             f"\"urn:schemas:httpmail:datereceived\" >= '{utc:%Y-%m-%d %H:%M}'")
 
 
-def fetch(since_days: int = 60, domains: list[str] | None = None, start_outlook: bool = False) -> list[UberMail]:
+def fetch(since_days: int = 60, domains: list[str] | None = None, start_outlook: bool = False,
+          skip_keys: frozenset[str] | set[str] = frozenset()) -> list[UberMail]:
     """Uber emails in the Inbox (Focused and Other) and its subfolders from the last `since_days` days.
 
     Runs on a worker thread. Background checks pass start_outlook=False so Outlook is never opened
-    behind the user's back; "Check now" may start it."""
+    behind the user's back; "Check now" may start it. Emails whose key is in `skip_keys` (handled before)
+    are passed over without reading them, so they never use up the MAX_ITEMS budget."""
     if not available():
         raise OutlookUnavailable("Classic Outlook isn't available on this PC.")
     import pythoncom
@@ -83,13 +85,17 @@ def fetch(since_days: int = 60, domains: list[str] | None = None, start_outlook:
         for folder in _folders(inbox, MAX_FOLDER_DEPTH):
             try:
                 items = folder.Items.Restrict(flt)
+                items.Sort("[ReceivedTime]", True)   # newest first
             except Exception:
                 log.debug("Outlook folder could not be searched")
                 continue
             for item in items:
                 if len(out) >= MAX_ITEMS:
                     break
-                m = _to_mail(item)
+                mid = _message_id(item)
+                if mid and UberMail.key_for(mid) in skip_keys:
+                    continue
+                m = _to_mail(item, mid)
                 if m:
                     out.append(m)
         log.info("Outlook check: %d Uber email(s) in the last %d days", len(out), since_days)
@@ -110,14 +116,17 @@ def _folders(root, depth: int):
         yield from _folders(f, depth - 1)
 
 
-def _to_mail(item) -> UberMail | None:
+def _message_id(item) -> str:
+    try:
+        return item.PropertyAccessor.GetProperty(PR_INTERNET_MESSAGE_ID) or ""
+    except Exception:
+        return ""
+
+
+def _to_mail(item, mid: str) -> UberMail | None:
     try:
         if item.Class != OL_MAIL_CLASS:
             return None
-        try:
-            mid = item.PropertyAccessor.GetProperty(PR_INTERNET_MESSAGE_ID) or ""
-        except Exception:
-            mid = ""
         received = item.ReceivedTime
         received = datetime(received.year, received.month, received.day, received.hour, received.minute,
                             received.second) if received else None

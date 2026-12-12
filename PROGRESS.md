@@ -116,4 +116,6 @@ Read-only probe on the test draft (Edge, persistent profile, Jesse signed in onc
   via COM, for colleagues), `ui/uber_inbox.py` (folder watch, Outlook timer, dedupe by Message-ID),
   `ui/mail_render.py` (email → PDF with Qt WebEngine, JavaScript off), Tools › Uber receipts.
 - Business receipts get tag "Uber Business Account"; unsure ones import with a warning; personal copies deleted.
-- Filter wording is a best guess until checked against Jesse's real Uber emails. Set-up guide: docs/UBER_RECEIPTS.md.
+- Filter checked against Jesse's real emails (Dec 12): subject prefix `[Igloo Vision]` / `[Personal]`, body "Trip type Business" /
+  "Order type Business", company under Payments. Personal receipts also reach the work inbox. Trip date taken from the body
+  (resent receipts carry a later email date). Set-up guide: docs/UBER_RECEIPTS.md.

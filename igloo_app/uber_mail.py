@@ -34,13 +34,18 @@ UNSURE = "unsure"
 NOT_RECEIPT = "not_receipt"
 
 # Phrases that mark a receipt as charged to the Uber for Business profile.
+# Checked against real Igloo receipts (Dec 2026): business ones say "Trip type Business" or
+# "Order type Business" and list the company under Payments; personal ones have neither.
 DEFAULT_BUSINESS_MARKERS = [
-    "business profile", "profile: business", "uber for business", "uber business",
+    "trip type business", "order type business", "business profile", "profile: business", "uber for business", "uber business",
     "expense code", "expense memo", "billed to your organisation", "billed to your organization",
     "centralised billing", "centralized billing", "business account", "igloo vision",
 ]
 # Phrases that mark a personal-profile receipt.
-DEFAULT_PERSONAL_MARKERS = ["personal profile", "profile: personal"]
+DEFAULT_PERSONAL_MARKERS = ["trip type personal", "order type personal", "personal profile", "profile: personal"]
+# Uber puts the profile name in front of the subject: "[Igloo Vision] Your Thursday afternoon trip with Uber",
+# "[Personal] Your Thursday evening trip with Uber".
+SUBJECT_PROFILE = re.compile(r"^\s*\[([^\]]{1,60})\]")
 # Footer/marketing lines that mention Uber for Business on personal receipts too. Removed first.
 DEFAULT_IGNORE_PHRASES = [
     "try uber for business", "learn more about uber for business", "sign up for uber for business",
@@ -95,11 +100,16 @@ class UberMail:
     @property
     def key(self) -> str:
         """Stable id, so the same email from Outlook and from a saved file is imported once."""
-        base = self.message_id.strip().strip("<>").lower()
+        base = id_base(self.message_id)
         if not base:
             when = self.received.isoformat(timespec="minutes") if self.received else ""
             base = f"{self.sender.lower()}|{self.subject}|{when}"
         return hashlib.sha256(base.encode("utf-8")).hexdigest()[:24]
+
+    @staticmethod
+    def key_for(message_id: str) -> str:
+        """The key of an email from its Message-ID alone, so a mailbox scan can skip it before reading it."""
+        return hashlib.sha256(id_base(message_id).encode("utf-8")).hexdigest()[:24]
 
     @property
     def plain(self) -> str:
@@ -114,6 +124,10 @@ class Verdict:
     kind: str = "trip"              # trip | eats
     amount: float | None = None
     currency: str = ""
+
+
+def id_base(message_id: str) -> str:
+    return (message_id or "").strip().strip("<>").lower()
 
 
 # ---------------------------------------------------------------------- reading
@@ -188,6 +202,10 @@ def classify(m: UberMail, rules: UberRules | None = None) -> Verdict:
         text = text.replace(phrase.lower(), " ")
     personal = [p for p in rules.personal_markers if p.lower() in text]
     business = [b for b in rules.business_markers if b.lower() in text]
+    profile = SUBJECT_PROFILE.match(m.subject)
+    if profile:
+        name = profile.group(1).strip()
+        (personal if name.lower() == "personal" else business).append(f"[{name}]")
     if personal and not business:
         return Verdict(PERSONAL, f"Says “{personal[0]}”.", kind, amount, currency)
     if business and not personal:
@@ -211,21 +229,38 @@ def find_total(text: str, default_currency: str = "AUD") -> tuple[float | None, 
     return best
 
 
+MONTHS = {m: i for i, m in enumerate(
+    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], start=1)}
+BODY_DATE = re.compile(r"\b(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?,? (20\d\d)\b", re.I)
+
+
+def trip_date(m: UberMail) -> str:
+    """The trip / order date printed at the top of the receipt (ISO). A resent receipt's email date is later."""
+    match = BODY_DATE.search(_normalise(m.plain, lower=False))
+    if match:
+        d, mon, y = match.groups()
+        try:
+            return datetime(int(y), MONTHS[mon[:3].lower()], int(d)).strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    return m.received.strftime("%Y-%m-%d") if m.received else ""
+
+
 def receipt_name(m: UberMail, v: Verdict) -> str:
     """File name for the PDF, e.g. 'Uber trip 2026-12-10 AUD 23.45'."""
     what = "Uber Eats" if v.kind == "eats" else "Uber trip"
-    day = m.received.strftime("%Y-%m-%d") if m.received else ""
+    day = trip_date(m)
     amt = f"{v.currency} {v.amount:.2f}" if v.amount is not None else ""
     name = " ".join(s for s in (what, day, amt) if s)
     return re.sub(r'[<>:"/\\|?*]+', " ", name).strip()
 
 
 def print_html(m: UberMail) -> str:
-    """The email as one HTML page with a small header (from, to, date, subject) for the PDF."""
-    when = m.received.strftime("%d %b %Y %H:%M") if m.received else ""
+    """The email as one HTML page with a small header (from, to, subject) for the PDF."""
+    # No email date here: a resent receipt is emailed months later, and Perk must read the trip date.
     rows = "".join(
         f"<tr><td style='color:#666;padding:1px 10px 1px 0'>{k}</td><td>{htmllib.escape(v)}</td></tr>"
-        for k, v in (("From", m.sender), ("To", m.to), ("Date", when), ("Subject", m.subject)) if v)
+        for k, v in (("From", m.sender), ("To", m.to), ("Subject", m.subject)) if v)
     header = (f"<div style='font:12px Arial,sans-serif;border-bottom:1px solid #ccc;margin:0 0 12px;"
               f"padding:8px 0'><table>{rows}</table></div>")
     body = m.html or f"<pre style='font:13px Arial,sans-serif;white-space:pre-wrap'>{htmllib.escape(m.text)}</pre>"
@@ -235,9 +270,18 @@ def print_html(m: UberMail) -> str:
     return f"<html><head><meta charset='utf-8'></head><body>{header}{body}</body></html>"
 
 
-def unique_path(folder: Path, name: str, key: str, ext: str = ".pdf") -> Path:
+def unique_path(folder: Path, name: str, key: str, ext: str = ".pdf", reserved: Iterable[Path] = ()) -> Path:
+    """A free file name. `reserved` holds paths already promised to renders that haven't finished."""
+    reserved = set(reserved)
     p = folder / f"{name}{ext}"
-    return p if not p.exists() else folder / f"{name} {key[:6]}{ext}"
+    if not p.exists() and p not in reserved:
+        return p
+    p = folder / f"{name} {key[:8]}{ext}"
+    n = 2
+    while p.exists() or p in reserved:
+        p = folder / f"{name} {key[:8]} {n}{ext}"
+        n += 1
+    return p
 
 
 # ---------------------------------------------------------------------- helpers

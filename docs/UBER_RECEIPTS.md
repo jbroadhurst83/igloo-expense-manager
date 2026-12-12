@@ -49,11 +49,14 @@ Dropbox. Use the download-and-drag route and ask IT whether Dropbox can be allow
 and what the last check found. A receipt whose email doesn't say which profile was used is imported with an
 orange warning: remove it if it was personal.
 
-Business vs personal is decided from the email's wording ("Business profile", "Uber for Business", the
-company name...). If Uber's wording changes, an admin can update the phrases in `company.json`:
+Business vs personal is decided from the email itself, checked against real Igloo receipts: Uber puts the
+profile name in front of the subject (`[Igloo Vision] Your Thursday afternoon trip with Uber` vs
+`[Personal] …`), and business receipts say **Trip type: Business** or **Order type: Business**. Personal
+receipts go to your work email too, so this filter matters. The PDF is named by the trip date printed on
+the receipt, not the email's date, so receipts resent from the Uber app months later still get the right date. If Uber's wording changes, an admin can update the phrases in `company.json`:
 
 ```json
-{"uber": {"business_markers": ["business profile", "uber for business", "igloo vision"],
-          "personal_markers": ["personal profile"],
+{"uber": {"business_markers": ["trip type business", "order type business", "igloo vision"],
+          "personal_markers": ["trip type personal", "order type personal"],
           "payment_option": "Uber Business Account"}}
 ```

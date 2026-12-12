@@ -16,6 +16,17 @@ BUSINESS_HTML = """<html><head><style>.x{color:red}</style></head><body>
 <p>Payments</p><p>Uber for Business &bull; Igloo Vision</p><p>Expense code: IGV1146</p>
 <p>Business profile</p><p>3:02 pm 112 Collins St, Melbourne VIC</p></body></html>"""
 
+# Shaped like real Igloo receipts (Dec 2026, details changed): business ones are prefixed with the
+# profile name and say "Trip type Business"; personal ones say "[Personal]" and have no trip type.
+REAL_BUSINESS_HTML = """<html><body><p>External Message. Take care with attachments or links.</p>
+<p>17 Sept, 2026</p><p>2:01 pm</p><h1>Thanks for riding, Sam</h1><p>Total</p><p>$36.72</p>
+<p>$1.84 Uber One credits earned</p><p>Trip fare</p><p>$34.35</p><p>Payments</p><p>Acme Pty Ltd</p><p>$36.72</p>
+<p>Trip details</p><p>Business Comfort</p><p>Trip type</p><p>Business</p><p>GST</p><p>$3.34</p></body></html>"""
+REAL_EATS_HTML = """<html><body><p>17 Sept, 2026</p><h1>Thanks for ordering, Sam</h1><p>Total</p><p>$51.77</p>
+<p>Item Subtotal</p><p>$51.80</p><p>Payments</p><p>Acme Pty Ltd</p><p>Order type</p><p>Business</p></body></html>"""
+REAL_PERSONAL_HTML = """<html><body><p>24 Sept, 2026</p><h1>Thanks for riding, Sam</h1><p>Total</p><p>$26.77</p>
+<p>Payments</p><p>Visa ••••0150</p><p>Trip details</p><p>UberX</p></body></html>"""
+
 PERSONAL_HTML = """<html><body><h1>Thanks for riding, Jesse</h1>
 <table><tr><td>Total</td><td>$18.40</td></tr></table><p>Personal profile</p><p>Visa ••••4242</p>
 <p>Try Uber for Business: one account for all your work travel.</p></body></html>"""
@@ -59,6 +70,22 @@ def test_classify_business_personal_unsure_and_non_receipts():
     assert eats.status == BUSINESS and eats.kind == "eats" and eats.amount == 56.10
     assert uber_mail.classify(mail(PROMO_HTML, subject="50% off your next 3 rides")).status == NOT_RECEIPT
     assert uber_mail.classify(mail(BUSINESS_HTML, sender="x@ubernot.com")).status == NOT_RECEIPT
+
+
+def test_real_receipt_shapes_and_trip_date():
+    resent = "Sat, 12 Dec 2026 15:01:00 +1100"          # resent from the app months after the trip
+    biz = mail(REAL_BUSINESS_HTML, subject="[Acme Pty Ltd] Your Thursday afternoon trip with Uber", date=resent)
+    v = uber_mail.classify(biz)
+    assert v.status == BUSINESS and v.amount == 36.72 and v.currency == "AUD"
+    assert uber_mail.receipt_name(biz, v) == "Uber trip 2026-09-17 AUD 36.72"
+    assert "Date" not in uber_mail.print_html(biz).split("Thanks")[0]   # Perk must read the trip date
+    eats = mail(REAL_EATS_HTML, subject="[Acme Pty Ltd] Your Thursday evening order with Uber Eats")
+    ve = uber_mail.classify(eats)
+    assert ve.status == BUSINESS and ve.kind == "eats" and ve.amount == 51.77
+    pers = mail(REAL_PERSONAL_HTML, subject="[Personal] Your Thursday evening trip with Uber")
+    assert uber_mail.classify(pers).status == PERSONAL
+    # Body alone is enough if a subject has no profile prefix.
+    assert uber_mail.classify(mail(REAL_BUSINESS_HTML, subject="Your Thursday trip")).status == BUSINESS
 
 
 def test_rules_from_company_json(tmp_path):
@@ -202,3 +229,54 @@ def test_real_pdf_render(app, tmp_path):
     r.render(uber_mail.print_html(mail(BUSINESS_HTML)), out, lambda p, ok: res.append(ok))
     assert pump(app, lambda: res, timeout=40)
     assert res == [True] and out.read_bytes().startswith(b"%PDF")
+
+
+class DeferredRenderer:
+    """Holds renders until flush(), like the real engine that finishes later."""
+    busy = False
+
+    def __init__(self):
+        self.queue = []
+
+    def render(self, html, out, done):
+        self.queue.append((html, out, done))
+
+    def flush(self):
+        for html, out, done in self.queue:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(b"%PDF-1.4\n" + html.encode() + str(len(self.queue)).encode() + out.name.encode())
+            done(out, True)
+        self.queue.clear()
+
+
+def test_same_named_receipts_in_one_batch_get_their_own_files(app, tmp_path):
+    w, _ = _window(tmp_path)
+    w.uber.renderer = r = DeferredRenderer()
+    a, b = tmp_path / "a.eml", tmp_path / "b.eml"
+    a.write_bytes(bytes(eml(BUSINESS_HTML, mid="<1@uber.com>")))
+    b.write_bytes(bytes(eml(BUSINESS_HTML, mid="<2@uber.com>")))   # same day, same amount
+    w.add_paths([str(a), str(b)])
+    r.flush()
+    assert len(w.items) == 2 and len({i.path for i in w.items}) == 2 and len({i.sha256 for i in w.items}) == 2
+    w.close()
+
+
+def test_folder_import_includes_emails_and_check_now_keeps_dedupe(app, tmp_path):
+    w, store = _window(tmp_path)
+    d = tmp_path / "saved"
+    d.mkdir()
+    (d / "trip.eml").write_bytes(bytes(eml(BUSINESS_HTML)))
+    w.add_paths([str(d)])
+    assert pump(app, lambda: len(w.items) == 1)
+    w.items.clear()                                              # user removed it from the list
+    w.uber.handle([(mail(BUSINESS_HTML), None)], source="Outlook", manual=True)
+    app.processEvents()
+    assert len(w.items) == 0                                     # a mailbox check doesn't bring it back
+    w.add_paths([str(d / "trip.eml")])                           # picking the file itself does
+    assert pump(app, lambda: len(w.items) == 1)
+    w.close()
+
+
+def test_outlook_skip_key_matches_mail_key():
+    m = mail(BUSINESS_HTML, mid="<Abc@Uber.com>")
+    assert uber_mail.UberMail.key_for("<Abc@Uber.com>") == m.key
