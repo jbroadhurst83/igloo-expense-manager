@@ -30,8 +30,12 @@ def short_range(p: Project) -> str:
 
 
 class ProjectsDialog(QDialog):
-    def __init__(self, cfg: CompanyConfig, fo: FormOptions | None, store: Store, parent=None):
+    def __init__(self, cfg: CompanyConfig, fo: FormOptions | None, store: Store, parent=None,
+                 find_perk_project=None):
+        """find_perk_project(parent, project name) searches Perk's full Project Name list and returns
+        (option id, name, updated form options), or None if nothing was chosen."""
         super().__init__(parent)
+        self.find_perk_project = find_perk_project
         self.setWindowTitle("Projects")
         self.resize(760, 460)
         self.cfg, self.fo, self.store = cfg, fo, store
@@ -77,6 +81,11 @@ class ProjectsDialog(QDialog):
         dates.addWidget(self.end)
         form.addRow(QLabel("Travel dates*", objectName="FieldLabel"), dates)
         form.addRow(QLabel(f"Perk {tf.label if tf else 'project'}", objectName="FieldLabel"), self.perk)
+        if find_perk_project:
+            more = QLabel("<a href='#'>Can't find the project? Search Perk by project number</a>", objectName="Help")
+            more.setToolTip("Searches Perk's full Project Name list, like typing in Perk's own dropdown.")
+            more.linkActivated.connect(lambda _l: self.search_perk())
+            form.addRow("", more)
         form.addRow(QLabel("Comment text", objectName="FieldLabel"), self.comment)
         help_ = QLabel(
             "Receipts dated within these travel dates are assigned to this project after Perk reads them: "
@@ -168,6 +177,20 @@ class ProjectsDialog(QDialog):
         self.err.setText("")
         self.b_del.setEnabled(any(x.id == p.id for x in self.projects))
         self._loading = False
+
+    def search_perk(self) -> None:
+        """Pick the Perk project from Perk's own search; it's set on this project (save to keep it)."""
+        # Start from the number in the project's name ("IGV-1216 Shell" → 1216): it finds it best.
+        found = self.find_perk_project(self, self.name.text()) if self.find_perk_project else None
+        if not found:
+            return
+        oid, _name, fo = found
+        self.fo = fo or self.fo
+        keep = self.current
+        fill_combo(self.perk, self._perk_options(), oid, "None / not a Perk project")
+        self.current = keep
+        self._perk_manual = True
+        self.err.setText("")
 
     def _new(self) -> None:
         today = dt.date.today().isoformat()

@@ -27,7 +27,7 @@ from .dialogs import FieldPicker, PresetsDialog, apply_values, preset_values, st
 from .form import ExpenseForm
 from .preview import ReceiptPreview
 from .projects_dialog import MOVE_KEY, ProjectsDialog
-from .perk_search import PerkSearchDialog
+from .perk_search import PerkSearchDialog, project_number
 from .spinner import FRAME_MS, BusyBar, paint_spinner
 from .uber_dialog import UberDialog
 from .uber_inbox import UberInbox
@@ -882,14 +882,33 @@ class MainWindow(QMainWindow):
         self._select(self.items.index(it))
 
     def edit_projects(self) -> None:
-        ProjectsDialog(self.cfg, self.fo, self.store, self).exec()
-        self.reload_projects()
+        before = {p.id: p.perk_project_id for p in self.projects}
 
-    def reload_projects(self) -> None:
-        """Re-read projects and assign any unassigned, already-read receipts by date."""
+        def find(parent, hint=""):
+            got = self._pick_perk_project(parent, hint)
+            return (*got, self.fo) if got else None
+
+        ProjectsDialog(self.cfg, self.fo, self.store, self, find_perk_project=find).exec()
+        self.reload_projects(before)
+
+    def reload_projects(self, before: dict[str, str] | None = None) -> None:
+        """Re-read projects and assign any unassigned, already-read receipts by date.
+        A project whose Perk project changed passes it on to its receipts, unless one was set by hand."""
         self.projects = self.store.load_projects()
         self.form.set_projects(self.projects)
         n = 0
+        tf = self.cfg.field("project")
+        for p in self.projects:
+            old = (before or {}).get(p.id)
+            if tf is None or old is None or old == p.perk_project_id or not p.perk_project_id:
+                continue
+            for it in self.items:
+                if it.project_id == p.id and it.stage != Stage.SUBMITTED and it.tags.get(tf.dimension, "") in ("", old):
+                    it.tags[tf.dimension] = p.perk_project_id
+                    it.dirty = True
+                    self.store.save_item(it)
+                    self._item_edited(it)
+                    n += 1
         for it in self.items:
             if it.stage != Stage.SUBMITTED and projects.auto_assign(it, self.projects, self.cfg):
                 self._file_into(it, next(p for p in self.projects if p.id == it.project_id))
@@ -898,7 +917,7 @@ class MainWindow(QMainWindow):
         self._refresh_table(self.table.currentIndex().row())
         self._select(self.table.currentIndex().row())
         if n:
-            self.notify(f"Assigned {n} receipt(s) to projects by date.")
+            self.notify(f"Updated {n} receipt(s) from your projects (by receipt date).")
 
     def save_local(self) -> None:
         self.store.save_items(self.items)
@@ -988,22 +1007,35 @@ class MainWindow(QMainWindow):
             raise RuntimeError(res.notes[0])
         return [(res.ids[n], n) for n in res.names if n in res.ids]
 
-    def search_perk_projects(self) -> None:
-        """Search Perk's Project Name list and set the chosen one on the receipt on screen."""
+    def _pick_perk_project(self, parent=None, hint: str = "") -> tuple[str, str] | None:
+        """Search Perk's Project Name list; the chosen project is kept in the dropdowns. (id, name) or None."""
         tf = self.cfg.field("project")
         if not tf or self.busy:
-            return
+            return None
         url = self._draft_url()
         if not url:
             self.notify("Read a receipt with Perk first: the search runs on one of your Perk drafts.", "Search Perk")
-            return
+            return None
         it = self.form.item
-        eid = it.perk_expense_id if it else ""
-        dlg = PerkSearchDialog(tf.label, lambda q: self._search_projects(tf.dimension, tf.label, url, eid, q), self)
+        eid = it.perk_expense_id if (it and it.expense_url == url) else ""
+        if not eid:
+            eid = next((x.perk_expense_id for x in self.items if x.expense_url == url), "")
+        dlg = PerkSearchDialog(tf.label, lambda q: self._search_projects(tf.dimension, tf.label, url, eid, q),
+                               parent or self, initial=project_number(hint))
         if dlg.exec() != QDialog.DialogCode.Accepted or not dlg.chosen:
-            return
+            return None
         oid, name = dlg.chosen
         self._remember_web_option(tf.dimension, oid, name)
+        return oid, name
+
+    def search_perk_projects(self) -> None:
+        """Search Perk's Project Name list and set the chosen one on the receipt on screen."""
+        tf = self.cfg.field("project")
+        got = self._pick_perk_project()
+        if not got:
+            return
+        oid, name = got
+        it = self.form.item
         if it and it.stage != Stage.SUBMITTED:
             it.tags[tf.dimension] = oid
             it.dirty = True

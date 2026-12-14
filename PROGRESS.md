@@ -182,3 +182,8 @@ It uses Perk's MCP search if the form options tool ever declares a search argume
 Project Name dropdown on one draft (hidden Edge window; visible only if Perk wants a sign-in), reads the matches and
 their ids from the page's JSON, and presses Escape. The pick is set on the receipt and kept in the dropdown. Safety:
 results whose ids differ from Perk's MCP ids for the same name are refused.
+
+## Search Perk from the Projects window (Dec 14)
+- Projects window: "Can't find the project? Search Perk by project number" under Perk Project Name. The search starts from the number in the project's name (IGV-1216 Shell → 1216). The pick goes into the dropdown; Save project keeps it.
+- When a project's Perk project changes, its receipts that aren't submitted get it too, unless one was set by hand.
+- Search window prompts for the project number (works better in Perk); a name search with several or no hits suggests the number.

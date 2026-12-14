@@ -1,6 +1,8 @@
 """Search Perk's Project Name list (Perk's own search), pick one, use it on the receipt."""
 from __future__ import annotations
 
+import re
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout,
@@ -10,10 +12,19 @@ from . import worker
 from .spinner import Spinner
 
 
+NUMBER_TIP = "Search by project number (e.g. 1216): it finds the right project more reliably than a name."
+
+
+def project_number(text: str) -> str:
+    """The project number in a name such as "IGV-1216 Shell" (the longest run of 3+ digits), or ""."""
+    runs = re.findall(r"\d{3,}", text or "")
+    return max(runs, key=len) if runs else ""
+
+
 class PerkSearchDialog(QDialog):
     """search(query) runs off the UI thread and returns [(option id, name)]; raises with a message on failure."""
 
-    def __init__(self, label: str, search, parent=None):
+    def __init__(self, label: str, search, parent=None, initial: str = ""):
         super().__init__(parent)
         self.setWindowTitle(f"Search Perk: {label}")
         self.resize(520, 460)
@@ -21,7 +32,8 @@ class PerkSearchDialog(QDialog):
         self.chosen: tuple[str, str] | None = None
         self.busy = False
 
-        self.query = QLineEdit(placeholderText="Type part of the project, e.g. Shell or 1216")
+        self.query = QLineEdit(placeholderText="Project number, e.g. 1216")
+        self.query.setText(initial)
         self.query.returnPressed.connect(self.run_search)
         self.b_search = QPushButton("Search", objectName="Primary")
         self.b_search.clicked.connect(self.run_search)
@@ -31,6 +43,8 @@ class PerkSearchDialog(QDialog):
 
         self.spinner = Spinner(18)
         self.spinner.hide()
+        self.tip = QLabel(NUMBER_TIP, objectName="FieldLabel")
+        self.tip.setWordWrap(True)
         self.info = QLabel(f"Searches Perk's full {label} list, the same as typing in Perk's own dropdown. "
                            "Nothing is changed in Perk.", objectName="Help")
         self.info.setWordWrap(True)
@@ -53,6 +67,7 @@ class PerkSearchDialog(QDialog):
         bottom.addWidget(self.b_use)
 
         lay = QVBoxLayout(self)
+        lay.addWidget(self.tip)
         lay.addLayout(top)
         lay.addLayout(status)
         lay.addWidget(self.results, 1)
@@ -73,9 +88,17 @@ class PerkSearchDialog(QDialog):
         self.results.clear()
         self._set_busy(True, f"Searching Perk for “{q}”… (the first search can take a few seconds)")
 
+        by_name = not project_number(q)
+
         def done(rows):
-            self._set_busy(False, f"{len(rows)} match(es) in Perk for “{q}”." if rows else
-                           f"Nothing in Perk matches “{q}”. Try a shorter word or the project number.")
+            if rows:
+                text = f"{len(rows)} match(es) in Perk for “{q}”."
+                if by_name and len(rows) > 1:
+                    text += " Not the one you want? Try the project number instead."
+            else:
+                text = (f"Nothing in Perk matches “{q}”. " +
+                        ("Try the project number, e.g. 1216." if by_name else "Check the project number."))
+            self._set_busy(False, text)
             for oid, name in rows:
                 it = QListWidgetItem(name)
                 it.setData(Qt.ItemDataRole.UserRole, oid)

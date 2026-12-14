@@ -468,8 +468,9 @@ def _fake_dialog(monkeypatch, query, pick=0, seen=None):
     from igloo_app.ui import main_window
 
     class Dlg:
-        def __init__(self, label, search, parent=None):
-            self.search, self.chosen = search, None
+        def __init__(self, label, search, parent=None, initial=""):
+            self.search, self.chosen, self.initial = search, None, initial
+            Dlg.last = self
 
         def exec(self):
             rows = self.search(query)
@@ -532,6 +533,15 @@ def test_search_refuses_web_ids_that_differ_from_perks(app, tmp_path, monkeypatc
     w.close()
 
 
+def test_perk_search_prompts_for_project_number(app):
+    from igloo_app.ui.perk_search import PerkSearchDialog, project_number
+    assert project_number("IGV-1216 Shell") == "1216" and project_number("Shell") == ""
+    d = PerkSearchDialog("Project Name", lambda q: [], initial="1216")
+    assert "project number" in d.tip.text() and "1216" in d.query.placeholderText()
+    assert d.query.text() == "1216"
+    d.close()
+
+
 def test_perk_search_dialog(app):
     from igloo_app.ui.perk_search import PerkSearchDialog
     d = PerkSearchDialog("Project Name", lambda q: [("p1216", "IGV1216 Shell")] if q == "shell" else [])
@@ -562,3 +572,36 @@ def test_perk_search_dialog_waits_for_search_before_closing(app):
     assert pump(app, lambda: not d.busy)
     d.reject()
     assert not d.isVisible()
+
+
+def test_projects_window_searches_perk_and_passes_project_to_receipts(app, tmp_path, monkeypatch, _no_modal_info_boxes):
+    """In the Projects window, Search Perk sets the trip's Perk project; its receipts pick it up."""
+    from igloo_app.projects import Project
+    from igloo_app.ui import main_window
+    from igloo_perk.web_tags import WebTagResult
+    w, store, dim = _search_window(
+        tmp_path, lambda u, q, l: WebTagResult(names=["IGV1216 Shell"], ids={"IGV1216 Shell": "p1216"}))
+    trip = Project(name="IGV-1216 Shell", start="2026-12-13", end="2026-12-17")
+    store.save_project(trip)
+    it = w.items[0]
+    it.project_id = trip.id           # already filed under the trip, no Perk project yet
+    store.save_item(it)
+    w.projects = store.load_projects()
+    _fake_dialog(monkeypatch, "shell")
+
+    class Dialog(main_window.ProjectsDialog):
+        def exec(self):
+            assert self.find_perk_project is not None
+            self.name.setText("IGV-1216 Shell")
+            self.search_perk()
+            assert main_window.PerkSearchDialog.last.initial == "1216"   # starts from the project number
+            assert self.perk.currentData() == "p1216" and self.perk.currentText() == "IGV1216 Shell"
+            self._save()
+            return 1
+
+    monkeypatch.setattr(main_window, "ProjectsDialog", Dialog)
+    w.edit_projects()
+    assert store.load_projects()[0].perk_project_id == "p1216"
+    assert it.tags[dim] == "p1216" and it.dirty
+    assert {o.id for o in w.fo.tags[dim]} >= {"p1216"}   # kept in the receipt dropdown too
+    w.close()

@@ -223,7 +223,7 @@ class ExpenseForm(QScrollArea):
             form.addRow(lab(tf.label + ("*" if tf.required else "")), cb)
             cb.currentIndexChanged.connect(self._edited)
             if tf.key == "project":
-                more = QLabel("<a href='#'>Can't find the project? Search Perk</a>", objectName="Help")
+                more = QLabel("<a href='#'>Can't find the project? Search Perk by project number</a>", objectName="Help")
                 more.setToolTip("Searches Perk's full Project Name list, like typing in Perk's own dropdown.")
                 more.linkActivated.connect(lambda _l: self.search_projects.emit())
                 form.addRow("", more)
