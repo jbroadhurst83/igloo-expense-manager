@@ -6,8 +6,8 @@ import os
 from collections import defaultdict
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QFileSystemWatcher, QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QFont, QFontMetrics, QPainter, QPen, QStandardItem, QStandardItemModel
+from PySide6.QtCore import QEvent, QFileSystemWatcher, QPointF, QRect, QRectF, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QFontMetrics, QPainter, QPen, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
     QMessageBox, QPushButton, QSizePolicy, QSplitter, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableView, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
@@ -274,10 +274,17 @@ class MainWindow(QMainWindow):
         mb = self.menuBar()
         f = mb.addMenu("&File")
         for text, fn in (("Import a Receipt…", self.import_files), ("Add Folder…", self.import_folder),
-                         ("Upload history", self.show_history), ("Quit", self.close)):
+                         ("Upload history", self.show_history)):
             a = QAction(text, self)
             a.triggered.connect(fn)
             f.addAction(a)
+        # Where receipts are filed: <folder>/<project>/ and <folder>/<project>/Submitted/.
+        self.folders_menu = f.addMenu("Open receipts folder")
+        self.folders_menu.aboutToShow.connect(self._fill_folders_menu)
+        f.addSeparator()
+        a = QAction("Quit", self)
+        a.triggered.connect(self.close)
+        f.addAction(a)
         e = mb.addMenu("&Edit")
         for text, fn, keys in (("Select all receipts", self.select_all, "Ctrl+A"),
                                ("Deselect all receipts", self.deselect_all, "Ctrl+Shift+A")):
@@ -621,6 +628,41 @@ class MainWindow(QMainWindow):
         d = QFileDialog.getExistingDirectory(self, "Import a folder of receipts", str(Path.home()))
         if d:
             self.add_paths([d])
+
+    # ------------------------------------------------------------------ receipts folders
+    def receipt_folders(self) -> list[Path]:
+        """Folders receipts are filed under (project and Submitted subfolders live inside):
+        the phone folder first, then the rest by how many receipts each holds."""
+        count: dict[Path, int] = {}
+        for it in self.items + self.submitted:
+            base = Path(it.base_dir or os.path.dirname(it.path))
+            if base.is_dir():
+                count[base] = count.get(base, 0) + 1
+        out = sorted(count, key=lambda b: (-count[b], str(b).lower()))
+        if self.phone_folder and self.phone_folder.is_dir():
+            out = [self.phone_folder] + [b for b in out if b != self.phone_folder]
+        return out
+
+    def _fill_folders_menu(self) -> None:
+        m = self.folders_menu
+        m.clear()
+        folders = self.receipt_folders()
+        for d in folders:
+            label = f"Phone receipts ({d})" if d == self.phone_folder else str(d)
+            a = m.addAction(label)
+            a.triggered.connect(lambda _c=False, d=d: self.open_folder(d))
+        if not folders:
+            a = m.addAction("No receipts yet")
+            a.setEnabled(False)
+        cur = self.form.item
+        if cur and os.path.isdir(os.path.dirname(cur.path)):
+            m.addSeparator()
+            a = m.addAction("Folder of the selected receipt")
+            a.triggered.connect(lambda _c=False, d=Path(os.path.dirname(cur.path)): self.open_folder(d))
+
+    def open_folder(self, folder: Path) -> None:
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+            self.notify(f"Couldn't open {folder}.", "Open receipts folder")
 
     # ------------------------------------------------------------------ phone receipts (Dropbox)
     def _init_phone_inbox(self) -> None:

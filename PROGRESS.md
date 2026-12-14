@@ -196,3 +196,6 @@ results whose ids differ from Perk's MCP ids for the same name are refused.
 
 ## Submit button green (Dec 14)
 - Jesse: Submit for approval gets its own colour. Green (#1e7d45, the tick colour) marks the final step; Read Receipts and Save to Perk stay blue. Confirmation prompt unchanged.
+
+## Open receipts folder (Dec 14)
+- File › Open receipts folder: lists the folders receipts are filed under (phone folder first, then import folders by receipt count), plus the selected receipt's own folder. Opens in Explorer. Project and Submitted subfolders are inside.

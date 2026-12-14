@@ -622,3 +622,21 @@ def test_submit_button_is_green(app, tmp_path):
     assert w.b_submit.objectName() == "Submit" and w.b_save.objectName() == "Primary"
     assert f"QPushButton#Submit {{ background: {theme.OK}" in theme.QSS
     w.close()
+
+
+def test_open_receipts_folder_menu(app, tmp_path, monkeypatch):
+    """File › Open receipts folder lists where receipts are filed (with their project and Submitted folders)."""
+    from igloo_app.ui import main_window
+    opened = []
+    monkeypatch.setattr(main_window.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()) or True)
+    w, store, dim = _search_window(tmp_path, None)
+    w.phone_folder = None
+    assert w.receipt_folders() == [tmp_path]
+    w.form.item = None
+    w._fill_folders_menu()
+    acts = [a for a in w.folders_menu.actions() if a.text()]
+    assert [a.text() for a in acts] == [str(tmp_path)]
+    acts[0].trigger()
+    assert opened == [str(tmp_path)]
+    assert "Open receipts folder" in [a.text() for a in w.menuBar().actions()[0].menu().actions()]
+    w.close()
