@@ -18,7 +18,7 @@ The version is `CLIENT_VERSION` in `igloo_perk/config.py`.
 Set the repository variable `ANDROID_APP_URL` (Settings › Secrets and variables › Actions ›
 Variables) to a permanent public `https://` download link for the APK, for example a Dropbox shared
 link ending `dl=1`. The build writes it to `igloo_app/assets/phone-app.json` (committed empty) and
-makes the installer's QR code from it. Without it the installer and **Help › Get the phone app** say
+makes the installer's QR code from it. If the variable is unset, the workflow uses the default link written in it. Without it the installer and **Help › Get the phone app** say
 the link hasn't been set up. An admin can override it per PC with `company.json`:
 `{"phone_app": {"android_url": "https://..."}}`.
 

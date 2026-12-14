@@ -5,8 +5,8 @@
 # - Pushing a tag like v1.0.0: the same, published as a normal release for that version.
 #
 # The phone app QR code comes from the repository variable ANDROID_APP_URL
-# (Settings > Secrets and variables > Actions > Variables). It is a public download
-# link, not a secret. No secrets are used or packaged.
+# (Settings > Secrets and variables > Actions > Variables), or the default link below.
+# It is a public download link, not a secret. No secrets are used or packaged.
 name: Windows installer
 
 on:
@@ -45,7 +45,8 @@ jobs:
 
       - name: Icons, QR code and version
         env:
-          ANDROID_APP_URL: ${{ vars.ANDROID_APP_URL }}
+          # Repository variable wins; otherwise the Igloo Receipts APK on Jesse's Dropbox (public share link).
+          ANDROID_APP_URL: ${{ vars.ANDROID_APP_URL || 'https://www.dropbox.com/scl/fi/meizpahwrc6e52srdkj73/application-d165f5ae-5b3a-460b-b912-44129f2129db.apk?rlkey=kny3k9xdxibcrco7tr2zzncwt&st=54e15vma&dl=1' }}
         shell: pwsh
         run: |
           python packaging/make_assets.py --android-url "$env:ANDROID_APP_URL"
