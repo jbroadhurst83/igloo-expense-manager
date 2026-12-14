@@ -404,7 +404,7 @@ class MainWindow(QMainWindow):
         self.b_save = QPushButton("Save to Perk", objectName="Primary")
         self.b_save.setToolTip("Save your reviewed fields and participants to the Perk drafts.")
         self.b_save.clicked.connect(self.save_to_perk)
-        self.b_submit = QPushButton("Submit for approval…")
+        self.b_submit = QPushButton("Submit for approval…", objectName="Submit")   # green: the final step
         self.b_submit.clicked.connect(self.submit)
         for b in (self.b_projects, self.b_bulk, self.b_save_local, self.b_read, self.b_save, self.b_submit):
             bl.addWidget(b)

@@ -614,3 +614,11 @@ def test_presets_are_gone(app, tmp_path):
     assert not [b for b in w.findChildren(QPushButton) if "Preset" in b.text()]
     assert not [a for a in w.menuBar().findChildren(type(w.menuBar().actions()[0])) if "Preset" in a.text()]
     w.close()
+
+
+def test_submit_button_is_green(app, tmp_path):
+    from igloo_app.ui import theme
+    w, store, dim = _search_window(tmp_path, None)
+    assert w.b_submit.objectName() == "Submit" and w.b_save.objectName() == "Primary"
+    assert f"QPushButton#Submit {{ background: {theme.OK}" in theme.QSS
+    w.close()

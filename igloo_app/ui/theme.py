@@ -51,6 +51,9 @@ QPushButton:disabled {{ color: #a0a8ae; background: #f0f1f2; }}
 QPushButton#Primary {{ background: {BLUE}; color: white; border: none; font-weight: 600; }}
 QPushButton#Primary:hover {{ background: {BLUE_DARK}; color: white; }}
 QPushButton#Primary:disabled {{ background: #9fb3df; }}
+QPushButton#Submit {{ background: {OK}; color: white; border: none; font-weight: 600; }}
+QPushButton#Submit:hover {{ background: #17643a; color: white; }}
+QPushButton#Submit:disabled {{ background: #a7cdb6; color: white; }}
 QPushButton#Link {{ border: none; color: {BLUE}; padding: 2px; text-decoration: underline; }}
 QLineEdit, QComboBox, QDateEdit, QDoubleSpinBox, QPlainTextEdit {{
     background: white; border: 1px solid {LINE}; border-radius: 6px; padding: 5px 8px; }}

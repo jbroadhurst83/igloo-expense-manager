@@ -193,3 +193,6 @@ results whose ids differ from Perk's MCP ids for the same name are refused.
 
 ## Phone receipts folder setting removed (Dec 14)
 - Jesse: not needed. The app always finds Dropbox › Apps › Igloo Receipts through Dropbox's info.json. If it can't, a pop-up at start says why (no Dropbox, or the folder hasn't synced yet) and the app keeps looking.
+
+## Submit button green (Dec 14)
+- Jesse: Submit for approval gets its own colour. Green (#1e7d45, the tick colour) marks the final step; Read Receipts and Save to Perk stay blue. Confirmation prompt unchanged.
