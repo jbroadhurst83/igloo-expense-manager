@@ -144,3 +144,8 @@ When Perk auto-picked a category for another receipt (e.g. WHSmith) that wasn't 
 wrongly blocked Save. Now the dropdowns are the union of every draft's lists: each receipt's lists are loaded after
 Perk reads it, "Refresh Perk dropdowns" and start-up load them for every draft in the list, and Save to Perk asks
 Perk for a draft's lists before calling one of its values unavailable.
+
+## Select all / Deselect all (2026-12-14)
+
+The tick-box column header is a tick box itself: click it to tick every receipt, click again to untick all (it shows a
+dash when only some are ticked). Also Edit › Select all receipts (Ctrl+A) and Deselect all receipts (Ctrl+Shift+A).

@@ -359,3 +359,30 @@ def test_category_only_its_draft_offers_is_not_called_unavailable(app, tmp_path,
     assert saved == ["WHSmith"] and not warnings and "E9" in asked
     assert pump(app, lambda: not w.busy)
     w.close()
+
+
+def test_select_all_and_deselect_all(app, tmp_path):
+    from igloo_app.models import ExpenseItem
+    from igloo_app.ui.main_window import MainWindow
+
+    class Svc:
+        def recent_open_draft_id(self):
+            return None
+
+    store = Store.for_user(tmp_path, "u1")
+    for i in range(3):
+        store.save_item(ExpenseItem(path=str(tmp_path / f"r{i}.png"), sha256=str(i)))
+    w = MainWindow(Svc(), store, company.load(tmp_path), Participant(email="me@x.com", name="Me"), "Me", lambda: None)
+    hdr = w.table.horizontalHeader()
+    assert hdr.state == "off"
+    w.model.item(1, 0).setCheckState(QtCore.Qt.CheckState.Checked)
+    assert hdr.state == "some" and len(w.checked_items()) == 1
+    hdr.sectionClicked.emit(0)            # header tick box: tick all
+    assert len(w.checked_items()) == 3 and hdr.state == "on" and "3 ticked" in w.summary.text()
+    hdr.sectionClicked.emit(0)            # again: untick all
+    assert w.checked_items() == [] and hdr.state == "off"
+    w.select_all()                        # Edit › Select all receipts (Ctrl+A)
+    assert len(w.checked_items()) == 3
+    w.deselect_all()                      # Edit › Deselect all receipts (Ctrl+Shift+A)
+    assert w.checked_items() == []
+    w.close()

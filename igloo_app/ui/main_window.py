@@ -69,6 +69,56 @@ def hidden_from_list(it: ExpenseItem) -> bool:
     return it.stage == Stage.SUBMITTED and not it.last_error
 
 
+def draw_tick_box(painter, center, state: str, hover: bool = False, n: int = 18) -> None:
+    """Our tick box: state is "on", "off" or "some" (a dash: only some receipts ticked)."""
+    box = QRectF(center.x() - n / 2 + 1, center.y() - n / 2 + 1, n - 1, n - 1)
+    filled = state in ("on", "some")
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QPen(QColor(theme.BLUE if filled or hover else "#aab2bb"), 1.5))
+    painter.setBrush(QColor(theme.BLUE if filled else "white"))
+    painter.drawRoundedRect(box, 4, 4)
+    pen = QPen(QColor("white"), 2)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    x, y = box.left(), box.top()
+    if state == "on":
+        painter.drawPolyline([QPointF(x + n * 0.26, y + n * 0.52), QPointF(x + n * 0.43, y + n * 0.68),
+                              QPointF(x + n * 0.74, y + n * 0.34)])
+    elif state == "some":
+        painter.drawLine(QPointF(x + n * 0.27, y + n * 0.5), QPointF(x + n * 0.71, y + n * 0.5))
+    painter.restore()
+
+
+class TickHeader(QHeaderView):
+    """Column header whose first section is a 'tick all / untick all' box."""
+
+    def __init__(self, on_toggle, parent=None):
+        super().__init__(Qt.Orientation.Horizontal, parent)
+        self.state = "off"
+        self._on_toggle = on_toggle
+        self.setSectionsClickable(True)
+        self.sectionClicked.connect(lambda i: i == 0 and self._on_toggle())
+        self.setToolTip("")
+
+    def set_state(self, state: str) -> None:
+        if state != self.state:
+            self.state = state
+            self.viewport().update()
+
+    def paintSection(self, painter, rect, logical):  # noqa: N802
+        super().paintSection(painter, rect, logical)
+        if logical == 0:
+            draw_tick_box(painter, rect.center(), self.state)
+
+    def event(self, e):
+        if e.type() == QEvent.Type.ToolTip:
+            on_box = self.logicalIndexAt(e.pos()) == 0
+            self.setToolTip(("Untick all" if self.state == "on" else "Tick all") if on_box else "")
+        return super().event(e)
+
+
 class TickCell(QStyledItemDelegate):
     """Our own tick box, centred in its column, so the platform style can never clip it."""
     SIZE = 18
@@ -82,22 +132,7 @@ class TickCell(QStyledItemDelegate):
         on = index.data(Qt.ItemDataRole.CheckStateRole) == Qt.CheckState.Checked.value or \
             index.data(Qt.ItemDataRole.CheckStateRole) == Qt.CheckState.Checked
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
-        n = self.SIZE
-        box = QRectF(option.rect.center().x() - n / 2 + 1, option.rect.center().y() - n / 2 + 1, n - 1, n - 1)
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(QColor(theme.BLUE if on or hover else "#aab2bb"), 1.5))
-        painter.setBrush(QColor(theme.BLUE if on else "white"))
-        painter.drawRoundedRect(box, 4, 4)
-        if on:
-            pen = QPen(QColor("white"), 2)
-            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-            painter.setPen(pen)
-            x, y = box.left(), box.top()
-            painter.drawPolyline([QPointF(x + n * 0.26, y + n * 0.52), QPointF(x + n * 0.43, y + n * 0.68),
-                                  QPointF(x + n * 0.74, y + n * 0.34)])
-        painter.restore()
+        draw_tick_box(painter, option.rect.center(), "on" if on else "off", hover, self.SIZE)
 
     def editorEvent(self, event, model, option, index):
         if event.type() == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton \
@@ -256,6 +291,13 @@ class MainWindow(QMainWindow):
             a = QAction(text, self)
             a.triggered.connect(fn)
             f.addAction(a)
+        e = mb.addMenu("&Edit")
+        for text, fn, keys in (("Select all receipts", self.select_all, "Ctrl+A"),
+                               ("Deselect all receipts", self.deselect_all, "Ctrl+Shift+A")):
+            a = QAction(text, self)
+            a.setShortcut(keys)
+            a.triggered.connect(fn)
+            e.addAction(a)
         t = mb.addMenu("&Tools")
         for text, fn in (("Projects (travel dates)…", self.edit_projects), ("Phone receipts folder…", self.choose_phone_folder),
                          ("Uber receipts…", self.uber_settings),
@@ -297,6 +339,7 @@ class MainWindow(QMainWindow):
         self.model = QStandardItemModel(0, len(COLS))
         self.model.setHorizontalHeaderLabels(COLS)
         self.table = QTableView()
+        self.table.setHorizontalHeader(TickHeader(self.toggle_all, self.table))
         self.table.setModel(self.model)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -480,6 +523,27 @@ class MainWindow(QMainWindow):
         if not getattr(self, "_filling", False):
             self._update_summary()
 
+    def set_all_checked(self, on: bool) -> None:
+        """Tick (or untick) every receipt in the list."""
+        if self.busy:
+            return
+        self._filling = True   # one summary update at the end, not one per row
+        state = Qt.CheckState.Checked if on else Qt.CheckState.Unchecked
+        for r in range(self.model.rowCount()):
+            self.model.item(r, 0).setCheckState(state)
+        self._filling = False
+        self._update_summary()
+
+    def select_all(self) -> None:
+        self.set_all_checked(True)
+
+    def deselect_all(self) -> None:
+        self.set_all_checked(False)
+
+    def toggle_all(self) -> None:
+        """Header tick box: tick all, or untick all once every receipt is ticked."""
+        self.set_all_checked(self.table.horizontalHeader().state != "on")
+
     def checked_items(self) -> list[ExpenseItem]:
         ids = {self.model.item(r, 0).data(Qt.ItemDataRole.UserRole) for r in range(self.model.rowCount())
                if self.model.item(r, 0).checkState() == Qt.CheckState.Checked}
@@ -544,6 +608,9 @@ class MainWindow(QMainWindow):
                 attention += 1
         money = "   ".join(f"{c} {v:,.2f}" for c, v in sorted(totals.items())) or "—"
         n_checked = len(self.checked_items())
+        hdr = self.table.horizontalHeader()
+        if isinstance(hdr, TickHeader):
+            hdr.set_state("off" if not n_checked else ("on" if n_checked == len(self.items) else "some"))
         self.summary.setText(
             f"<b>{len(self.items)}</b> receipts · {n_checked} ticked · totals: {money} · "
             f"<span style='color:{theme.OK}'>{ok} valid</span> · "
