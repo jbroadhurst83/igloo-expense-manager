@@ -18,7 +18,7 @@ from igloo_perk.config import logs_dir
 from ..company import CompanyConfig
 from ..models import ExpenseItem, FormOptions, Participant, Stage, sha256_file
 from ..service import RECEIPT_TYPES, PerkService
-from .. import phone_inbox, projects
+from .. import phone_inbox, projects, uber_mail
 from ..store import UNCONFIRMED, Store
 from ..validation import validate
 from ..workflow import DuplicateReceipt, Workflow
@@ -27,6 +27,8 @@ from .dialogs import FieldPicker, PresetsDialog, apply_values, preset_values, st
 from .form import ExpenseForm
 from .preview import ReceiptPreview
 from .projects_dialog import MOVE_KEY, ProjectsDialog
+from .uber_dialog import UberDialog
+from .uber_inbox import UberInbox
 
 log = logging.getLogger(__name__)
 
@@ -167,6 +169,7 @@ class MainWindow(QMainWindow):
         self.form.set_projects(self.projects)
         self.refresh_options()
         self._init_phone_inbox()
+        self._init_uber()
 
     # ------------------------------------------------------------------ layout
     def _build_menu(self, user_label: str) -> None:
@@ -179,6 +182,7 @@ class MainWindow(QMainWindow):
             f.addAction(a)
         t = mb.addMenu("&Tools")
         for text, fn in (("Projects (travel dates)…", self.edit_projects), ("Phone receipts folder…", self.choose_phone_folder),
+                         ("Uber receipts…", self.uber_settings),
                          ("Presets…", self.presets), ("Refresh Perk dropdowns", self.refresh_options),
                          ("Connection diagnostics", self.diagnostics)):
             a = QAction(text, self)
@@ -242,7 +246,7 @@ class MainWindow(QMainWindow):
         self.table.selectionModel().currentRowChanged.connect(lambda cur, _: self._select(cur.row()))
         self.model.itemChanged.connect(self._check_changed)
         ll.addWidget(self.table, 1)
-        hint = QLabel("Drag receipts or a folder here. PDF, JPG, PNG, HEIC, WEBP up to 10 MB.", objectName="Help")
+        hint = QLabel("Drag receipts, Uber emails (.eml, .msg) or a folder here. PDF, JPG, PNG, HEIC, WEBP up to 10 MB.", objectName="Help")
         hint.setWordWrap(True)
         ll.addWidget(hint)
 
@@ -431,8 +435,9 @@ class MainWindow(QMainWindow):
         self.add_paths([u.toLocalFile() for u in e.mimeData().urls()])
 
     def import_files(self) -> None:
-        exts = " ".join("*" + x for x in RECEIPT_TYPES)
-        paths, _ = QFileDialog.getOpenFileNames(self, "Import a Receipt", str(Path.home()), f"Receipts ({exts})")
+        exts = " ".join("*" + x for x in [*RECEIPT_TYPES, *uber_mail.MAIL_TYPES])
+        paths, _ = QFileDialog.getOpenFileNames(self, "Import a Receipt", str(Path.home()),
+                                                f"Receipts and Uber emails ({exts})")
         self.add_paths(paths)
 
     def import_folder(self) -> None:
@@ -500,7 +505,18 @@ class MainWindow(QMainWindow):
         if added:
             log.info("Imported %d receipt(s) from the phone folder", added)
 
-    def add_paths(self, paths: list[str], source: str = "") -> int:
+    # ------------------------------------------------------------------ Uber receipts (emails)
+    def _init_uber(self) -> None:
+        self.uber = UberInbox(
+            self.store, self.cfg.uber, self.store.path.parent / "uber-receipts", self.add_paths,
+            lambda msg: self.status.showMessage(msg, 10000),
+            lambda: {it.source_key for it in self.items if it.source_key}, self)
+        self.uber.start()
+
+    def uber_settings(self) -> None:
+        UberDialog(self.uber, self).exec()
+
+    def add_paths(self, paths: list[str], source: str = "", prepare=None) -> int:
         files: list[str] = []
         base: dict[str, str] = {}   # file -> folder it was imported from (project subfolders go there)
         for p in paths:
@@ -512,7 +528,12 @@ class MainWindow(QMainWindow):
             else:
                 files.append(p)
                 base[p] = os.path.dirname(p)
+        mails = [f for f in files if os.path.splitext(f)[1].lower() in uber_mail.MAIL_TYPES]
+        if mails:   # Uber emails (also inside imported folders) become PDF receipts first, then come back here
+            self.uber.import_files(mails)
         files = [f for f in files if os.path.splitext(f)[1].lower() in RECEIPT_TYPES]
+        if mails and not files:
+            return 0
         known = {it.sha256 for it in self.items}
         added, dup_local, dup_perk = 0, 0, []
         for f in files:
@@ -533,6 +554,8 @@ class MainWindow(QMainWindow):
                     it.stage = Stage.AMBIGUOUS   # back to "check in Perk": retry only after the user confirms
             if self.me:
                 it.participants = [self.me]
+            if prepare:
+                prepare(it)   # e.g. Uber: payment "Uber Business Account", applied once Perk has read it
             self.items.append(it)
             self.store.save_item(it)
             known.add(h)
@@ -849,5 +872,6 @@ class MainWindow(QMainWindow):
             self.on_sign_out()
 
     def closeEvent(self, e):  # noqa: N802
+        self.uber.stop()
         self.store.save_items(self.items)
         super().closeEvent(e)

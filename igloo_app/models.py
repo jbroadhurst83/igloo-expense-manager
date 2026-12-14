@@ -64,6 +64,8 @@ class ExpenseItem:
     saved_tags: dict[str, str] = field(default_factory=dict)   # tags last confirmed saved in Perk
     saved_category_id: str = ""
     saved_cost_center_id: str = ""
+    tag_names: dict[str, str] = field(default_factory=dict)   # tag field key -> option name to pre-pick
+    source_key: str = ""        # e.g. the Uber email it was made from, so it isn't imported twice
 
     @property
     def read_by_perk(self) -> bool:
