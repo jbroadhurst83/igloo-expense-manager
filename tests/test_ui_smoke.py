@@ -354,6 +354,7 @@ def test_category_only_its_draft_offers_is_not_called_unavailable(app, tmp_path,
     w.fo = base
     w.table.selectRow(0)
     w.save_to_perk()
+    w.table.selectRow(1)   # browsing elsewhere while Perk is asked must not change what gets saved
     assert pump(app, lambda: saved or warnings)
     assert saved == ["WHSmith"] and not warnings and "E9" in asked
     assert pump(app, lambda: not w.busy)

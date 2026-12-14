@@ -1002,9 +1002,11 @@ class MainWindow(QMainWindow):
 
         self._run_batch("Read Receipts", items, step)
 
-    def save_to_perk(self, _checked: bool = False, options_checked: bool = False) -> None:
-        items = [it for it in (self.checked_items() or self.target_items())
-                 if it.stage in (Stage.READ_BY_PERK, Stage.FIELDS_SAVED, Stage.PARTICIPANTS_SAVED)]
+    def save_to_perk(self, _checked: bool = False, targets: list[ExpenseItem] | None = None) -> None:
+        options_checked = targets is not None   # second pass, after asking Perk for the drafts' lists
+        pool = targets if options_checked else (self.checked_items() or self.target_items())
+        items = [it for it in pool if it in self.items
+                 and it.stage in (Stage.READ_BY_PERK, Stage.FIELDS_SAVED, Stage.PARTICIPANTS_SAVED)]
         if not items:
             self.status.showMessage("Press Read Receipts first, then save your changes.", 6000)
             return
@@ -1015,11 +1017,11 @@ class MainWindow(QMainWindow):
             def done(fo):
                 self._set_busy(False)
                 self._use_options(fo)
-                self.save_to_perk(options_checked=True)
+                self.save_to_perk(targets=items)   # the receipts chosen when Save was pressed
 
             def failed(e):
                 self._set_busy(False)
-                self.save_to_perk(options_checked=True)
+                self.save_to_perk(targets=items)
 
             self._set_busy(True, "Checking Perk's lists…")
             worker.run(self._load_options, unknown, on_done=done, on_failed=failed)
