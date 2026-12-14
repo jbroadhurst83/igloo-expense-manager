@@ -55,3 +55,32 @@ def test_reads_every_option_of_a_virtualised_dropdown(site):
     assert names == NAMES   # all 41, though only 8 render at a time
     ids, eps = match_ids(names, docs)
     assert ids["IGV1216 Shell"] == "opt-40" and len(ids) == len(NAMES)
+
+
+def test_search_like_a_person_types(tmp_path):
+    sync_api = pytest.importorskip("playwright.sync_api")
+    from igloo_perk.web_tags import search_options
+    candidates = sorted(Path("/opt/pw-browsers").glob("chromium-*/chrome-linux*/chrome"))
+    if not candidates:
+        pytest.skip("no local Chromium")
+    root = tmp_path / "s"
+    (root / "api" / "spend" / "tags").mkdir(parents=True)
+    (root / "index.html").write_text((Path(__file__).parent / "fixtures" / "perk_tag_search.html").read_text())
+    items = [{"id": f"opt-{i}", "label": n} for i, n in enumerate(NAMES)]
+    (root / "api" / "spend" / "tags" / "options.json").write_text(json.dumps({"data": {"items": items}}))
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(root)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    docs = []
+    try:
+        with sync_api.sync_playwright() as pw:
+            b = pw.chromium.launch(executable_path=str(candidates[0]))
+            page = b.new_page()
+            page.on("response", lambda r: "json" in (r.headers.get("content-type") or "") and docs.append((r.url, r.json())))
+            page.goto(f"http://127.0.0.1:{srv.server_port}/index.html")
+            names = search_options(page, "Project Name", "shell")
+            b.close()
+    finally:
+        srv.shutdown()
+    assert names == ["IGV1216 Shell"]
+    ids, _ = match_ids(names, docs)
+    assert ids == {"IGV1216 Shell": "opt-40"}

@@ -18,6 +18,7 @@ RECEIPT_TYPES = {
     ".heif": "image/heif", ".webp": "image/webp", ".pdf": "application/pdf",
 }
 MAX_RECEIPT_BYTES = 10 * 1024 * 1024
+SEARCH_ARGS = {"search", "query", "q", "search_text", "filter_text", "tag_search", "text"}
 LIMIT_ARGS = {"limit", "max_results", "page_size", "tag_limit", "tags_limit", "options_limit"}
 
 
@@ -128,6 +129,16 @@ class PerkService:
         log.info("Form options for %s: %d categories, %s", expense_id, len(fo.categories),
                  ", ".join(f"{len(v)} options in tag {k[:8]}" for k, v in fo.tags.items()))
         return fo
+
+    def search_form_options(self, expense_id: str, query: str) -> Optional[FormOptions]:
+        """Perk's form options filtered by text, if its tool declares a search argument; else None."""
+        props = self.tool_schema("expenses_get_expense_form_options").get("properties", {}) or {}
+        arg = next((n for n in props if n.lower() in SEARCH_ARGS), None)
+        if not arg:
+            return None
+        payload = self.call("expenses_get_expense_form_options",
+                            {"expense_id": expense_id, "fields": ["tags"], arg: query})
+        return parse_form_options(payload, expense_id)
 
     def recent_expense_ids(self, limit: int = 10) -> list[str]:
         rows = self.query(limit=limit, order_by=[{"field": "expenseDate", "dir": "desc"}])

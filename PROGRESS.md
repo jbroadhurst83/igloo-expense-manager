@@ -172,3 +172,13 @@ the web list is not used (ids must be the ones the expense tools accept).
 
 Messages that answer something the user did (nothing to send, save first, results, imports, saved locally…) now
 appear as a box in the middle of the window. Background events (phone/Uber arrivals) and progress stay in the bar.
+
+## Project Name: search Perk instead of loading the whole list (2026-12-14)
+
+Jesse tried the full-list loader: it found more, but Perk's web list keeps loading and refreshing, so scrolling it
+isn't reliable. Perk's own dropdown search does find any project. So the app now searches the same way: the link under
+a receipt's Project Name ("Can't find the project? Search Perk") or Tools › Search Perk projects opens a search window.
+It uses Perk's MCP search if the form options tool ever declares a search argument, else types the keyword into Perk's
+Project Name dropdown on one draft (hidden Edge window; visible only if Perk wants a sign-in), reads the matches and
+their ids from the page's JSON, and presses Escape. The pick is set on the receipt and kept in the dropdown. Safety:
+results whose ids differ from Perk's MCP ids for the same name are refused.

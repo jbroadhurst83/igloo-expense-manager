@@ -27,6 +27,7 @@ from .dialogs import FieldPicker, PresetsDialog, apply_values, preset_values, st
 from .form import ExpenseForm
 from .preview import ReceiptPreview
 from .projects_dialog import MOVE_KEY, ProjectsDialog
+from .perk_search import PerkSearchDialog
 from .spinner import FRAME_MS, BusyBar, paint_spinner
 from .uber_dialog import UberDialog
 from .uber_inbox import UberInbox
@@ -256,7 +257,7 @@ def usable_preset_values(p, fo: FormOptions | None) -> dict:
 
 class MainWindow(QMainWindow):
     def __init__(self, service: PerkService, store: Store, cfg: CompanyConfig, me: Participant,
-                 user_label: str, on_sign_out, participants_writer=None, tag_loader=None):
+                 user_label: str, on_sign_out, participants_writer=None, tag_searcher=None):
         super().__init__()
         self.svc, self.store, self.cfg, self.me = service, store, cfg, me
         self.on_sign_out = on_sign_out
@@ -264,7 +265,7 @@ class MainWindow(QMainWindow):
         loaded = store.load_items()
         self.items: list[ExpenseItem] = [it for it in loaded if not hidden_from_list(it)]
         self.submitted: list[ExpenseItem] = [it for it in loaded if hidden_from_list(it)]   # kept, not shown
-        self.tag_loader = tag_loader   # reads a dropdown's full list from the Perk web form (read-only)
+        self.tag_searcher = tag_searcher   # Perk's dropdown search on the web form (read-only)
         self.fo: FormOptions | None = self._with_web_tags(store.cached_form_options())
         self.projects = store.load_projects()
         self.busy = False
@@ -304,7 +305,7 @@ class MainWindow(QMainWindow):
         for text, fn in (("Projects (travel dates)…", self.edit_projects), ("Phone receipts folder…", self.choose_phone_folder),
                          ("Uber receipts…", self.uber_settings),
                          ("Presets…", self.presets), ("Refresh Perk dropdowns", lambda: self.refresh_options(manual=True)),
-                         ("Load all Perk project names…", self.load_all_project_names),
+                         ("Search Perk projects…", self.search_perk_projects),
                          ("Connection diagnostics", self.diagnostics)):
             a = QAction(text, self)
             a.triggered.connect(fn)
@@ -377,7 +378,7 @@ class MainWindow(QMainWindow):
         self.form = ExpenseForm(self.cfg, lambda: self.store)
         self.form.changed.connect(self._item_edited)
         self.form.project_picked.connect(self._project_picked)
-        self.form.load_all_projects.connect(self.load_all_project_names)
+        self.form.search_projects.connect(self.search_perk_projects)
 
         split = QSplitter(Qt.Orientation.Horizontal)
         split.addWidget(self._panel(left, "Receipts"))
@@ -953,62 +954,72 @@ class MainWindow(QMainWindow):
             parts.append(f"{len(self.fo.tags.get(tf.dimension, []))} {tf.label}")
         return ", ".join(parts)
 
-    def load_all_project_names(self) -> None:
-        """Read the full Project Name list from the Perk web form (Perk's own list, nothing hardcoded)."""
-        tf = self.cfg.field("project")
-        if not tf or self.busy:
-            return
-        if not self.tag_loader:
-            QMessageBox.information(self, "Project names", "This needs the browser component (Playwright), "
-                                    "which isn't installed. Run run-app.bat again to install it.")
-            return
+    def _draft_url(self) -> str:
+        """A Perk draft to search from: the receipt on screen if it is one, else any in the list."""
         cur = self.form.item
         drafts = [it for it in ([cur] if cur else []) + self.items
                   if it and it.expense_url and it.stage in (Stage.READ_BY_PERK, Stage.FIELDS_SAVED, Stage.PARTICIPANTS_SAVED)]
-        if not drafts:
-            QMessageBox.information(self, "Project names", "Read a receipt with Perk first: the list is read from one of "
-                                    "your drafts.")
-            return
-        if QMessageBox.question(self, "Load all Perk project names",
-                                f"Open Perk in Edge and read every “{tf.label}” option from one of your drafts?\n\n"
-                                "Nothing is changed in Perk. Sign in if Perk asks.") != QMessageBox.StandardButton.Yes:
-            return
-        url, label, dim = drafts[0].expense_url, tf.label, tf.dimension
+        return drafts[0].expense_url if drafts else ""
 
-        def done(res):
-            self._set_busy(False)
-            self._apply_web_tags(dim, label, res)
-
-        def failed(e):
-            self._set_busy(False)
-            QMessageBox.warning(self, "Project names", f"Couldn't read the list from Perk: {e}")
-
-        self._set_busy(True, f"Reading Perk's {label} list…")
-        worker.run(self.tag_loader, url, label, on_done=done, on_failed=failed)
-
-    def _apply_web_tags(self, dim: str, label: str, res) -> None:
+    def _search_projects(self, dim: str, label: str, url: str, expense_id: str, query: str) -> list[tuple[str, str]]:
+        """Runs in the worker. Perk's MCP search if its tool offers one, else Perk's dropdown search on the web form."""
+        rows: list[tuple[str, str]] = []
+        if expense_id and hasattr(self.svc, "search_form_options"):
+            try:
+                fo = self.svc.search_form_options(expense_id, query)
+                rows = [(o.id, o.name) for o in (fo.tags.get(dim, []) if fo else [])]
+            except Exception:   # noqa: BLE001  fall back to the web form
+                log.debug("MCP option search failed", exc_info=True)
+        if rows:
+            return rows
+        if not self.tag_searcher:
+            raise RuntimeError("searching needs the browser component (Playwright). Run run-app.bat again to install it.")
+        res = self.tag_searcher(url, query, label)
         known = {o.name: o.id for o in (self.fo.tags.get(dim, []) if self.fo else [])}
-        # Perk's web ids must be the ones the expense tools use: check on the names both lists have.
-        clash = [n for n, i in res.ids.items() if n in known and known[n] != i]
-        if clash or not res.ids:
-            log.info("Web tag list not used: %d names, %d ids, %d clashes, endpoints %s, notes %s",
-                     len(res.names), len(res.ids), len(clash), res.endpoints, res.notes)
-            why = ("its option ids don't match the ones Perk's expense tools use" if clash else
-                   "the option ids weren't found in what the page loaded")
-            QMessageBox.warning(self, "Project names",
-                                f"Perk showed {len(res.names)} {label} options, but {why}, so they can't be saved "
-                                "from here yet. Nothing was changed." + (f"\n\n{res.notes[0]}" if res.notes else ""))
+        if any(n in known and known[n] != i for n, i in res.ids.items()):
+            log.info("Web option ids differ from MCP ids; endpoints %s", res.endpoints)
+            raise RuntimeError("Perk's web ids for these projects don't match the ones its expense tools use, "
+                               "so they can't be saved from here.")
+        if res.names and not res.ids:
+            log.info("Search found %d names without ids; endpoints %s notes %s", len(res.names), res.endpoints, res.notes)
+            raise RuntimeError(f"Perk showed {len(res.names)} match(es) but their ids weren't found, so they can't be "
+                               "saved from here.")
+        if not res.names and res.notes:
+            raise RuntimeError(res.notes[0])
+        return [(res.ids[n], n) for n in res.names if n in res.ids]
+
+    def search_perk_projects(self) -> None:
+        """Search Perk's Project Name list and set the chosen one on the receipt on screen."""
+        tf = self.cfg.field("project")
+        if not tf or self.busy:
             return
-        rows = [{"id": res.ids[n], "name": n} for n in res.names if n in res.ids]
+        url = self._draft_url()
+        if not url:
+            self.notify("Read a receipt with Perk first: the search runs on one of your Perk drafts.", "Search Perk")
+            return
+        it = self.form.item
+        eid = it.perk_expense_id if it else ""
+        dlg = PerkSearchDialog(tf.label, lambda q: self._search_projects(tf.dimension, tf.label, url, eid, q), self)
+        if dlg.exec() != QDialog.DialogCode.Accepted or not dlg.chosen:
+            return
+        oid, name = dlg.chosen
+        self._remember_web_option(tf.dimension, oid, name)
+        if it and it.stage != Stage.SUBMITTED:
+            it.tags[tf.dimension] = oid
+            it.dirty = True
+            self.store.save_item(it)
+            self.form.load(it)
+            self._item_edited(it)
+            self.notify(f"“{name}” is set as the {tf.label} on this receipt. Save to Perk to keep it.", "Search Perk")
+        else:
+            self.notify(f"“{name}” is now in the {tf.label} dropdown.", "Search Perk")
+
+    def _remember_web_option(self, dim: str, oid: str, name: str) -> None:
+        """Keep a project found by search in the dropdown from now on (also after refreshes and restarts)."""
+        rows = [r for r in (self.store.get(self._web_key(dim)) or []) if r.get("id") != oid]
+        rows.append({"id": oid, "name": name})
         self.store.put(self._web_key(dim), rows)
-        before = len(known)
         self._use_options(self.fo or FormOptions())
-        after = len(self.fo.tags.get(dim, [])) if self.fo else 0
-        missing = len(res.names) - len(rows)
-        msg = f"Loaded {len(rows)} {label} options from Perk ({max(after - before, 0)} new)."
-        if missing:
-            msg += f" {missing} couldn't be matched to an id and were left out."
-        self.notify(msg, "Project names")
 
     def refresh_options(self, manual: bool = False) -> None:
         """Rebuild the dropdowns from Perk: a recent draft plus every draft in the list.

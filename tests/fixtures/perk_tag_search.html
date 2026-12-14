@@ -1,0 +1,22 @@
+<!doctype html><html><body>
+<input role="combobox" aria-label="Project Name" id="cb" placeholder="Add Project Name">
+<div id="pop"></div>
+<script>
+// Like Perk: typing searches the server (after a short pause) and shows the matches.
+let timer = null;
+const cb = document.getElementById('cb');
+function show(items) {
+  document.getElementById('pop').innerHTML = '<div role="listbox">' +
+    items.map(o => '<div role="option">' + o.label + '</div>').join('') + '</div>';
+}
+cb.addEventListener('input', () => {
+  clearTimeout(timer);
+  timer = setTimeout(async () => {
+    const r = await fetch('/api/spend/tags/options.json?search=' + encodeURIComponent(cb.value));
+    const all = (await r.json()).data.items;
+    show(all.filter(o => o.label.toLowerCase().includes(cb.value.toLowerCase())).slice(0, 20));
+  }, 300);
+});
+cb.addEventListener('click', () => show([]));
+document.addEventListener('keydown', e => { if (e.key === 'Escape') document.getElementById('pop').innerHTML = ''; });
+</script></body></html>

@@ -73,7 +73,7 @@ def _combobox(page, label: str):
     return page.get_by_role("combobox", name=re.compile(r"^\s*" + re.escape(label)))
 
 
-def _wait_for_field(page, url: str, label: str) -> bool:
+def _wait_for_field(page, url: str, label: str, wait_for_login: bool = True) -> bool:
     from playwright.sync_api import TimeoutError as PwTimeout
 
     box = _combobox(page, label)
@@ -81,6 +81,8 @@ def _wait_for_field(page, url: str, label: str) -> bool:
         box.first.wait_for(timeout=15_000)
         return True
     except PwTimeout:
+        if not wait_for_login:   # hidden window: nobody can sign in there
+            return False
         print(f"Sign in to Perk in the browser window ({LOGIN_WAIT_SECONDS // 60} minutes).")
     deadline = time.time() + LOGIN_WAIT_SECONDS
     while time.time() < deadline:
@@ -125,8 +127,42 @@ def read_options(page, label: str) -> list[str]:
     return seen
 
 
+def search_options(page, label: str, query: str, settle_ms: int = 900) -> list[str]:
+    """Type into the dropdown like a person would and read what Perk offers for it."""
+    box = _combobox(page, label).first
+    box.click()
+    page.keyboard.press("Control+A")
+    page.keyboard.type(query, delay=60)
+    listbox = page.get_by_role("listbox").last
+    listbox.wait_for(timeout=10_000)
+    last: list[str] = []
+    stable = 0
+    for _ in range(40):   # wait until the results stop changing (Perk searches as you type)
+        page.wait_for_timeout(250)
+        now = [_norm(t) for t in listbox.get_by_role("option").all_inner_texts() if _norm(t)]
+        stable = stable + 1 if now == last else 0
+        last = now
+        if stable * 250 >= settle_ms:
+            break
+    page.keyboard.press("Escape")
+    return last
+
+
+def search_tag_options(expense_url: str, query: str, label: str = "Project Name", channel: str = "msedge") -> WebTagResult:
+    """Perk's own search in the dropdown: every option matching query, with ids. Read-only.
+    Runs hidden first; opens a window only if Perk wants you to sign in."""
+    res = _run(expense_url, label, lambda page: search_options(page, label, query), headless=True, channel=channel)
+    if res.notes and "sign-in" in res.notes[0]:
+        res = _run(expense_url, label, lambda page: search_options(page, label, query), headless=False, channel=channel)
+    return res
+
+
 def load_tag_options(expense_url: str, label: str = "Project Name", headless: bool = False,
                      channel: str = "msedge") -> WebTagResult:
+    return _run(expense_url, label, lambda page: read_options(page, label), headless=headless, channel=channel)
+
+
+def _run(expense_url: str, label: str, action, headless: bool, channel: str) -> WebTagResult:
     from playwright.sync_api import TimeoutError as PwTimeout
     from playwright.sync_api import sync_playwright
 
@@ -154,10 +190,10 @@ def load_tag_options(expense_url: str, label: str = "Project Name", headless: bo
         page.on("response", on_response)
         try:
             page.goto(expense_url)
-            if not _wait_for_field(page, expense_url, label):
+            if not _wait_for_field(page, expense_url, label, wait_for_login=not headless):
                 res.notes.append("Timed out waiting for Perk sign-in.")
                 return res
-            res.names = read_options(page, label)
+            res.names = action(page)
             page.wait_for_timeout(500)   # late responses
         except PwTimeout as e:
             res.notes.append(f"Timed out: {e}")

@@ -440,11 +440,10 @@ def test_messages_pop_up_in_the_middle(app, tmp_path, _no_modal_info_boxes):
     w.close()
 
 
-def test_full_project_list_from_perk_web_form(app, tmp_path, monkeypatch, _no_modal_info_boxes):
-    """Perk's web form shows more Project Names than its expense tools; read them (read-only) and add them."""
+
+def _search_window(tmp_path, searcher, svc_extra=None):
     from igloo_app.models import ExpenseItem, Stage
     from igloo_app.ui.main_window import MainWindow
-    from igloo_perk.web_tags import WebTagResult
     cfg = company.load(tmp_path)
     dim = cfg.field("project").dimension
 
@@ -452,55 +451,98 @@ def test_full_project_list_from_perk_web_form(app, tmp_path, monkeypatch, _no_mo
         def recent_open_draft_id(self):
             return None
 
+    svc = Svc()
+    for k, v in (svc_extra or {}).items():
+        setattr(svc, k, v)
+    store = Store.for_user(tmp_path, "u1")
+    store.cache_form_options(FormOptions(tags={dim: [Option("p1146", "IGV1146")]}))
+    store.save_item(ExpenseItem(path=str(tmp_path / "r.jpg"), sha256="s", stage=Stage.READ_BY_PERK, perk_expense_id="E1",
+                                expense_url="https://app.perk.com/expenses/E1", merchant="Eat House"))
+    w = MainWindow(svc, store, cfg, Participant(email="me@x.com", name="Me"), "Me", lambda: None, tag_searcher=searcher)
+    w.table.selectRow(0)
+    return w, store, dim
+
+
+def _fake_dialog(monkeypatch, query, pick=0, seen=None):
+    """Stands in for the search window: runs the search the user would type and picks a result."""
+    from igloo_app.ui import main_window
+
+    class Dlg:
+        def __init__(self, label, search, parent=None):
+            self.search, self.chosen = search, None
+
+        def exec(self):
+            rows = self.search(query)
+            if seen is not None:
+                seen.extend(rows)
+            if not rows:
+                return QtWidgets.QDialog.DialogCode.Rejected
+            self.chosen = rows[pick]
+            return QtWidgets.QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(main_window, "PerkSearchDialog", Dlg)
+
+
+def test_search_perk_projects_sets_the_receipt(app, tmp_path, monkeypatch, _no_modal_info_boxes):
+    """Typing a keyword finds the project in Perk (as in Perk's own dropdown); it's set and kept in the list."""
+    from igloo_perk.web_tags import WebTagResult
     calls = []
 
-    def loader(url, label):
-        calls.append((url, label))
-        names = ["IGV1146", "IGV1211 RMIT", "IGV1216 Shell"]
-        return WebTagResult(names=names, ids={"IGV1146": "p1146", "IGV1211 RMIT": "p1211", "IGV1216 Shell": "p1216"})
+    def searcher(url, query, label):
+        calls.append((url, query, label))
+        return WebTagResult(names=["IGV1216 Shell"], ids={"IGV1216 Shell": "p1216"})
 
-    store = Store.for_user(tmp_path, "u1")
-    store.cache_form_options(FormOptions(tags={dim: [Option("p1146", "IGV1146")]}))
-    store.save_item(ExpenseItem(path=str(tmp_path / "r.jpg"), sha256="s", stage=Stage.READ_BY_PERK, perk_expense_id="E1",
-                                expense_url="https://app.perk.com/expenses/E1", merchant="Eat House"))
-    w = MainWindow(Svc(), store, cfg, Participant(email="me@x.com", name="Me"), "Me", lambda: None, tag_loader=loader)
-    monkeypatch.setattr(QtWidgets.QMessageBox, "question", lambda *a, **k: QtWidgets.QMessageBox.StandardButton.Yes)
-    w.load_all_project_names()
-    assert pump(app, lambda: not w.busy and calls)
-    assert calls == [("https://app.perk.com/expenses/E1", "Project Name")]
-    assert {o.name for o in w.fo.tags[dim]} == {"IGV1146", "IGV1211 RMIT", "IGV1216 Shell"}
-    assert any("Loaded 3" in m and "2 new" in m for m in _no_modal_info_boxes)
-    # Kept across a refresh that replaces the lists, and across restarts.
+    w, store, dim = _search_window(tmp_path, searcher)
+    _fake_dialog(monkeypatch, "shell")
+    w.search_perk_projects()
+    assert calls == [("https://app.perk.com/expenses/E1", "shell", "Project Name")]
+    it = w.items[0]
+    assert it.tags[dim] == "p1216" and it.dirty
+    assert w.form.tag_combos[dim].currentData() == "p1216"
+    assert any("IGV1216 Shell" in m and "Save to Perk" in m for m in _no_modal_info_boxes)
+    # Stays in the dropdown after a refresh that replaces Perk's lists, and after a restart.
     w._use_options(FormOptions(tags={dim: [Option("p1146", "IGV1146")]}), replace=True)
-    assert len(w.fo.tags[dim]) == 3
+    assert {o.id for o in w.fo.tags[dim]} == {"p1146", "p1216"}
     w.close()
-    w2 = MainWindow(Svc(), store, cfg, Participant(email="me@x.com", name="Me"), "Me", lambda: None)
-    assert len(w2.fo.tags[dim]) == 3
-    w2.close()
 
 
-def test_web_project_list_with_other_ids_is_not_used(app, tmp_path, _no_modal_info_boxes, monkeypatch):
-    from igloo_app.models import ExpenseItem, Stage
-    from igloo_app.ui.main_window import MainWindow
+def test_search_uses_perk_mcp_search_when_offered(app, tmp_path, monkeypatch):
+    web = []
+    dimname = {}
+
+    def mcp_search(eid, q):
+        return FormOptions(tags={dimname["d"]: [Option("p1211", "IGV1211 RMIT")]})
+
+    w, store, dim = _search_window(tmp_path, lambda *a: web.append(a), {"search_form_options": mcp_search})
+    dimname["d"] = dim
+    rows = []
+    _fake_dialog(monkeypatch, "rmit", seen=rows)
+    w.search_perk_projects()
+    assert rows == [("p1211", "IGV1211 RMIT")] and web == []   # no browser needed
+    assert w.items[0].tags[dim] == "p1211"
+    w.close()
+
+
+def test_search_refuses_web_ids_that_differ_from_perks(app, tmp_path, monkeypatch):
     from igloo_perk.web_tags import WebTagResult
-    cfg = company.load(tmp_path)
-    dim = cfg.field("project").dimension
-
-    class Svc:
-        def recent_open_draft_id(self):
-            return None
-
-    store = Store.for_user(tmp_path, "u1")
-    store.cache_form_options(FormOptions(tags={dim: [Option("p1146", "IGV1146")]}))
-    store.save_item(ExpenseItem(path=str(tmp_path / "r.jpg"), sha256="s", stage=Stage.READ_BY_PERK, perk_expense_id="E1",
-                                expense_url="https://app.perk.com/expenses/E1", merchant="Eat House"))
-    w = MainWindow(Svc(), store, cfg, Participant(email="me@x.com", name="Me"), "Me", lambda: None,
-                   tag_loader=lambda u, l: WebTagResult(names=["IGV1146", "IGV1216 Shell"],
-                                                        ids={"IGV1146": "web-1", "IGV1216 Shell": "web-2"}))
-    warnings = []
-    monkeypatch.setattr(QtWidgets.QMessageBox, "question", lambda *a, **k: QtWidgets.QMessageBox.StandardButton.Yes)
-    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *a, **k: warnings.append(a[2]))
-    w.load_all_project_names()
-    assert pump(app, lambda: not w.busy and warnings)
-    assert "don't match" in warnings[0] and len(w.fo.tags[dim]) == 1 and not store.get(f"web_tag_options:{dim}")
+    w, store, dim = _search_window(
+        tmp_path, lambda u, q, l: WebTagResult(names=["IGV1146"], ids={"IGV1146": "web-id"}))
+    with pytest.raises(RuntimeError, match="don't match"):
+        w._search_projects(dim, "Project Name", "u", "E1", "1146")
     w.close()
+
+
+def test_perk_search_dialog(app):
+    from igloo_app.ui.perk_search import PerkSearchDialog
+    d = PerkSearchDialog("Project Name", lambda q: [("p1216", "IGV1216 Shell")] if q == "shell" else [])
+    d.query.setText("shell")
+    d.run_search()
+    assert d.busy and d.spinner.spinning
+    assert pump(app, lambda: d.results.count() == 1)
+    assert not d.busy and d.b_use.isEnabled() and "1 match" in d.info.text()
+    d.use()
+    assert d.chosen == ("p1216", "IGV1216 Shell")
+    d2 = PerkSearchDialog("Project Name", lambda q: [])
+    d2.query.setText("zzz")
+    d2.run_search()
+    assert pump(app, lambda: not d2.busy) and "Nothing in Perk matches" in d2.info.text()
