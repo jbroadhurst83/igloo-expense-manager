@@ -331,7 +331,7 @@ def test_closed_window_imports_nothing_more(app, tmp_path):
     assert not r.queue
 
 
-def test_uber_receipts_file_into_project_folders_next_to_phone_receipts(app, tmp_path):
+def test_uber_receipts_file_into_project_folders_next_to_phone_receipts(app, tmp_path, monkeypatch):
     from igloo_app import phone_inbox as pi
     from igloo_app.models import Stage
     from igloo_app.projects import Project
@@ -339,7 +339,7 @@ def test_uber_receipts_file_into_project_folders_next_to_phone_receipts(app, tmp
     store = Store.for_user(tmp_path, "u1")
     phone = tmp_path / "Dropbox" / "Apps" / "Igloo Receipts"
     phone.mkdir(parents=True)
-    store.put(pi.PREF_FOLDER, str(phone))
+    monkeypatch.setattr(pi, "default_folder", lambda *a, **k: phone)
     store.save_project(Project("IGV-1127 Monash", "2026-12-08", "2026-12-12"))
     w, _ = _window(tmp_path)
     f = tmp_path / "trip.eml"
@@ -354,7 +354,7 @@ def test_uber_receipts_file_into_project_folders_next_to_phone_receipts(app, tmp
     w.close()
 
 
-def test_earlier_uber_receipts_move_out_of_app_data_on_start(app, tmp_path):
+def test_earlier_uber_receipts_move_out_of_app_data_on_start(app, tmp_path, monkeypatch):
     from igloo_app import phone_inbox as pi
     from igloo_app.models import Stage
     from igloo_app.projects import Project
@@ -374,7 +374,7 @@ def test_earlier_uber_receipts_move_out_of_app_data_on_start(app, tmp_path):
     w.close()
     phone = tmp_path / "Dropbox" / "Apps" / "Igloo Receipts"
     phone.mkdir(parents=True)
-    store.put(pi.PREF_FOLDER, str(phone))
+    monkeypatch.setattr(pi, "default_folder", lambda *a, **k: phone)
     w2, _ = _window(tmp_path)
     moved = w2.items[0]
     assert Path(moved.path).parent == phone / "IGV-1127 Monash" and Path(moved.path).exists()
