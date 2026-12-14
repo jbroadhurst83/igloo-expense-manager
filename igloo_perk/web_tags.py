@@ -133,6 +133,23 @@ def read_options(page, label: str) -> list[str]:
     return seen
 
 
+def is_search_response(response, query: str) -> bool:
+    """A JSON answer to this search: its request carries the typed text (in the address or the body).
+    Any other JSON arriving while typing (notifications, autosave) must not count as the search result."""
+    from urllib.parse import unquote_plus
+
+    if "json" not in (response.headers.get("content-type") or "") or response.request.method not in ("GET", "POST"):
+        return False
+    q = query.strip().lower()
+    if not q:
+        return True
+    try:
+        body = response.request.post_data or ""
+    except Exception:   # noqa: BLE001  (binary body)
+        body = ""
+    return q in unquote_plus(response.url).lower() or q in unquote_plus(body).lower()
+
+
 def search_options(page, label: str, query: str, settle_ms: int = 900, response_ms: int = 10_000) -> list[str]:
     """Type into the dropdown like a person would and read what Perk offers for it."""
     from playwright.sync_api import TimeoutError as PwTimeout
@@ -143,8 +160,7 @@ def search_options(page, label: str, query: str, settle_ms: int = 900, response_
     # Perk searches the server after a pause in typing: wait for that answer before reading the list,
     # or a slow search would look like "no matches".
     try:
-        with page.expect_response(lambda r: "json" in (r.headers.get("content-type") or "")
-                                  and r.request.method in ("GET", "POST"), timeout=response_ms):
+        with page.expect_response(lambda r: is_search_response(r, query), timeout=response_ms):
             page.keyboard.type(query, delay=60)
     except PwTimeout:
         pass   # the list may filter without asking the server; the settle wait below covers that
