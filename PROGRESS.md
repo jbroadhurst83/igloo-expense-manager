@@ -190,3 +190,6 @@ results whose ids differ from Perk's MCP ids for the same name are refused.
 
 ## Presets removed (Dec 14)
 - Jesse: not needed, Projects cover it. Button, Tools menu entry, dialog, model and store table code removed. Old databases keep an unused presets table.
+
+## Phone receipts folder setting removed (Dec 14)
+- Jesse: not needed. The app always finds Dropbox › Apps › Igloo Receipts through Dropbox's info.json. If it can't, a pop-up at start says why (no Dropbox, or the folder hasn't synced yet) and the app keeps looking.

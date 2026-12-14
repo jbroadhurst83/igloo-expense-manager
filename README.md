@@ -123,4 +123,4 @@ Design and field mapping: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 `mobile/` holds **Igloo Receipts**, an Android/iOS app that uploads receipt photos to the
 employee's Dropbox; the desktop app imports them from the synced folder
-(Tools › Phone receipts folder…). Setup: [mobile/README.md](mobile/README.md).
+(found automatically through Dropbox's settings; a pop-up says if it can't be found). Setup: [mobile/README.md](mobile/README.md).

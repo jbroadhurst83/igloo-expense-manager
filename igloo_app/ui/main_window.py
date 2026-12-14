@@ -286,7 +286,7 @@ class MainWindow(QMainWindow):
             a.triggered.connect(fn)
             e.addAction(a)
         t = mb.addMenu("&Tools")
-        for text, fn in (("Projects (travel dates)…", self.edit_projects), ("Phone receipts folder…", self.choose_phone_folder),
+        for text, fn in (("Projects (travel dates)…", self.edit_projects),
                          ("Uber receipts…", self.uber_settings),
                          ("Refresh Perk dropdowns", lambda: self.refresh_options(manual=True)),
                          ("Search Perk projects…", self.search_perk_projects),
@@ -635,12 +635,12 @@ class MainWindow(QMainWindow):
         self._phone_timer.start()
         self._find_phone_folder()
         QTimer.singleShot(0, self.check_phone_folder)
+        QTimer.singleShot(1500, self._say_if_no_phone_folder)
 
     def _find_phone_folder(self) -> None:
-        """Saved folder, else Dropbox\\Apps\\Igloo Receipts. Re-run while missing: it appears after the
-        phone's first upload syncs, and a saved folder can be offline for a while."""
-        saved = self.store.get(phone_inbox.PREF_FOLDER)
-        found = Path(saved) if saved and Path(saved).is_dir() else (None if saved else phone_inbox.default_folder())
+        """Dropbox\\Apps\\Igloo Receipts, found through Dropbox's own settings. Re-run while missing:
+        it appears after the phone's first upload syncs, and can be offline for a while."""
+        found = phone_inbox.default_folder()
         if found != self.phone_folder:
             self.phone_folder = found
             self._watch_phone_folder()
@@ -651,17 +651,21 @@ class MainWindow(QMainWindow):
         if self.phone_folder:
             self._phone_watch.addPath(str(self.phone_folder))
 
-    def choose_phone_folder(self) -> None:
-        start = self.phone_folder or (phone_inbox.dropbox_roots() or [Path.home()])[0]
-        d = QFileDialog.getExistingDirectory(
-            self, "Folder the Igloo Receipts phone app saves to (Dropbox › Apps › Igloo Receipts)", str(start))
-        if not d:
+    def _say_if_no_phone_folder(self) -> None:
+        """Once per start: say plainly why phone receipts won't arrive (the app keeps looking)."""
+        if self.phone_folder:
             return
-        self.phone_folder = Path(d)
-        self.store.put(phone_inbox.PREF_FOLDER, d)
-        self._watch_phone_folder()
-        self.check_phone_folder()
-        self.notify(f"Watching {d} for receipts from your phone.")
+        if not phone_inbox.dropbox_roots():
+            text = ("Receipts from the Igloo Receipts phone app can't come in yet: Dropbox isn't set up on "
+                    "this computer.\n\nInstall the Dropbox desktop app and sign in with the same Dropbox "
+                    "account as the phone app. Receipts then appear here automatically.")
+        else:
+            text = (f"Receipts from the Igloo Receipts phone app can't come in yet: Dropbox › Apps › "
+                    f"{phone_inbox.DEFAULT_APP_NAME} isn't on this computer.\n\nIt appears once the phone app "
+                    "has uploaded its first receipt and Dropbox has synced. Check the phone app is signed in to "
+                    "the same Dropbox account as this computer. The app keeps looking and picks receipts up "
+                    "automatically.")
+        self.notify(text, "Phone receipts")
 
     def check_phone_folder(self) -> None:
         if not self.phone_folder or not self.phone_folder.is_dir():
