@@ -66,8 +66,8 @@ jobs:
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
-          $url = Get-Content packaging/build/android-url.txt -Raw
-          & $iscc /Q "/DAppVersion=$env:APP_VERSION" "/DAndroidUrl=$($url.Trim())" packaging/installer.iss
+          $url = "$(Get-Content packaging/build/android-url.txt -Raw)".Trim()   # empty file -> ""
+          & $iscc /Q "/DAppVersion=$env:APP_VERSION" "/DAndroidUrl=$url" packaging/installer.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
           Get-ChildItem packaging/dist/*.exe | Format-Table Name, Length
 
