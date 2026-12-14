@@ -98,7 +98,7 @@ install that APK, then `npx expo start --dev-client`. Layout-only check in a bro
 
 Install the Dropbox desktop app and sign in with the same Dropbox account. Igloo Expense
 Manager finds `Dropbox\Apps\Igloo Receipts` by itself once it exists (it appears after the
-phone app's first upload); otherwise use **Tools › Phone receipts folder…**.
+phone app's first upload). iPhone users (no app yet) use **File › Add Folder…** instead.
 New photos are imported within about 30 seconds of Dropbox syncing them. Only the
 top of the folder is watched, so receipts the app files into project and
 "Submitted" subfolders are never imported twice, and receipts you remove from the

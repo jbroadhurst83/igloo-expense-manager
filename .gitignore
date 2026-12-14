@@ -2,3 +2,6 @@
 __pycache__/
 .pytest_cache/
 perk-probe-output/
+.build-venv/
+packaging/build/
+packaging/dist/

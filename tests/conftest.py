@@ -26,4 +26,6 @@ def _no_modal_info_boxes(monkeypatch):
         yield shown
         return
     monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: shown.append(a[2] if len(a) > 2 else ""))
+    from igloo_app.ui.main_window import MainWindow
+    monkeypatch.setattr(MainWindow, "_phone_notice", lambda self, text: shown.append(text) or False)
     yield shown

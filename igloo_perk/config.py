@@ -11,7 +11,7 @@ from pathlib import Path
 
 APP_NAME = "IglooExpenseManager"
 CLIENT_NAME = "Igloo Expense Manager"
-CLIENT_VERSION = "0.3.0"
+CLIENT_VERSION = "1.0.0"
 
 # https://developers.perk.com/docs/connect-a-client-to-the-perk-mcp-server
 DEFAULT_SERVER_URL = "https://mcp.perk.com/api/mcp/mcp"

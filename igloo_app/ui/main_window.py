@@ -32,6 +32,8 @@ from .spinner import FRAME_MS, BusyBar, paint_spinner
 from .uber_dialog import UberDialog
 from .uber_inbox import UberInbox
 
+NO_PHONE_REMINDER_KEY = "no_phone_app_reminder"   # user said they don't use the Android app
+
 log = logging.getLogger(__name__)
 
 STAGE_TEXT = {
@@ -301,6 +303,10 @@ class MainWindow(QMainWindow):
             a = QAction(text, self)
             a.triggered.connect(fn)
             t.addAction(a)
+        h = mb.addMenu("&Help")
+        a = QAction("Get the phone app…", self)
+        a.triggered.connect(self.show_phone_app)
+        h.addAction(a)
         acct = mb.addMenu(user_label)
         a = QAction("Sign out / switch account", self)
         a.triggered.connect(self.sign_out)
@@ -693,7 +699,7 @@ class MainWindow(QMainWindow):
 
     def _say_if_no_phone_folder(self) -> None:
         """Once per start: say plainly why phone receipts won't arrive (the app keeps looking)."""
-        if self.phone_folder:
+        if self.phone_folder or self.store.get(NO_PHONE_REMINDER_KEY):
             return
         if not phone_inbox.dropbox_roots():
             text = ("Receipts from the Igloo Receipts phone app can't come in yet: Dropbox isn't set up on "
@@ -705,7 +711,19 @@ class MainWindow(QMainWindow):
                     "has uploaded its first receipt and Dropbox has synced. Check the phone app is signed in to "
                     "the same Dropbox account as this computer. The app keeps looking and picks receipts up "
                     "automatically.")
-        self.notify(text, "Phone receipts")
+        if self._phone_notice(text):
+            self.store.put(NO_PHONE_REMINDER_KEY, True)
+
+    def _phone_notice(self, text: str) -> bool:
+        """The pop-up above. True if the user said they don't use the Android app (iPhone users add a folder)."""
+        self.status.clearMessage()
+        box = QMessageBox(QMessageBox.Icon.Information, "Phone receipts",
+                          text + "\n\nOn an iPhone? There's no iPhone app yet: use File › Add Folder for a folder "
+                          "your photos sync to.", parent=self)
+        box.addButton(QMessageBox.StandardButton.Ok)
+        stop = box.addButton("I don't use the Android app", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        return box.clickedButton() is stop
 
     def check_phone_folder(self) -> None:
         if not self.phone_folder or not self.phone_folder.is_dir():
@@ -1344,6 +1362,11 @@ class MainWindow(QMainWindow):
                                     f"Logs (no passwords or tokens): {logs_dir()}")
         worker.run(self.svc.current_user, on_done=done, on_failed=lambda e: QMessageBox.warning(
             self, "Connection diagnostics", f"Perk connection failed: {e}\nLogs: {logs_dir()}"))
+
+    def show_phone_app(self) -> None:
+        from igloo_perk.config import app_data_dir
+        from .phone_dialog import PhoneAppDialog
+        PhoneAppDialog(app_data_dir(), self).exec()
 
     def sign_out(self) -> None:
         if QMessageBox.question(self, "Sign out", "Sign out of Perk on this computer?") == QMessageBox.StandardButton.Yes:

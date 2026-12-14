@@ -132,7 +132,7 @@ def test_phone_folder_found_once_it_appears(tmp_path, monkeypatch):
                    Participant(email="me@x.com", name="Me"), "Me", lambda: None)
     assert w.phone_folder is None
     said = []
-    monkeypatch.setattr(w, "notify", lambda text, title="": said.append(text))
+    monkeypatch.setattr(w, "_phone_notice", lambda text: said.append(text) or False)
     w._say_if_no_phone_folder()   # a clear pop-up, not a setting to fill in
     assert len(said) == 1 and "Apps › Igloo Receipts" in said[0]
     assert not [a for a in w.menuBar().findChildren(type(w.menuBar().actions()[0])) if "Phone receipts" in a.text()]
@@ -143,6 +143,35 @@ def test_phone_folder_found_once_it_appears(tmp_path, monkeypatch):
     w._say_if_no_phone_folder()
     assert len(said) == 1   # found: nothing to say
     w.close()
+    app.processEvents()
+
+
+def test_iphone_user_can_turn_off_phone_reminder(tmp_path, monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6 import QtWidgets
+    from igloo_app import company
+    from igloo_app.models import Participant
+    from igloo_app.store import Store
+    from igloo_app.ui.main_window import MainWindow
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    class Svc:
+        def recent_open_draft_id(self):
+            return None
+
+    for k in ("LOCALAPPDATA", "APPDATA"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    store = Store.for_user(tmp_path, "u1")
+    w = MainWindow(Svc(), store, company.load(tmp_path), Participant(email="me@x.com", name="Me"), "Me", lambda: None)
+    said = []
+    monkeypatch.setattr(w, "_phone_notice", lambda text: said.append(text) or True)   # "I don't use the Android app"
+    w._say_if_no_phone_folder()
+    w._say_if_no_phone_folder()
+    assert len(said) == 1 and "Dropbox isn't set up" in said[0]
+    w.close()
+    app.processEvents()
     app.processEvents()
 
 
