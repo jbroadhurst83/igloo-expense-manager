@@ -51,8 +51,10 @@ def default_folder(env=None) -> Path | None:
 
 class UberInbox(QObject):
     def __init__(self, store: Store, rules: UberRules, out_dir: Path, add: AddFn, notify: Notify,
-                 known_keys: Callable[[], set[str]], parent: QObject | None = None):
+                 known_keys: Callable[[], set[str]], parent: QObject | None = None,
+                 base_dir: Callable[[], Path | None] | None = None):
         super().__init__(parent)
+        self.base_dir = base_dir or (lambda: None)   # project folders are made under this
         self.store, self.rules, self.out_dir = store, rules, out_dir
         self.add, self.notify, self.known_keys = add, notify, known_keys
         self.renderer = MailRenderer(self)
@@ -259,6 +261,9 @@ class UberInbox(QObject):
 
         def prepare(it: ExpenseItem) -> None:
             it.source_key = key
+            base = self.base_dir()
+            if base:   # file into <base>/<project> like phone receipts, not the app's data folder
+                it.base_dir = str(base)
             if self.rules.payment_option:
                 it.tag_names["card_used"] = self.rules.payment_option
             if v.status == UNSURE:
