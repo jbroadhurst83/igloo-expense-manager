@@ -830,16 +830,43 @@ class MainWindow(QMainWindow):
         self.status.showMessage("Saved on this computer.", 4000)
 
     # ------------------------------------------------------------------ Perk
+    def _expense_ids_for_options(self) -> list[str]:
+        """The Perk drafts in the list: each can offer its own categories."""
+        return list(dict.fromkeys(it.perk_expense_id for it in self.items
+                                  if it.perk_expense_id and it.read_by_perk and it.stage != Stage.SUBMITTED))
+
+    def _load_options(self, expense_ids: list[str]) -> FormOptions | None:
+        """Runs in the worker: Perk's lists for each draft, joined together. One that fails is skipped."""
+        fo = None
+        for eid in expense_ids:
+            try:
+                got = self.svc.form_options(eid)
+            except Exception:   # noqa: BLE001  (deleted draft, network): the others still count
+                log.debug("form options for %s failed", eid, exc_info=True)
+                continue
+            fo = got if fo is None else fo.merged(got)
+        return fo
+
+    def _use_options(self, fo: FormOptions | None, replace: bool = False) -> None:
+        if not fo:
+            return
+        self.fo = fo if (replace or not self.fo) else self.fo.merged(fo)
+        self.store.cache_form_options(self.fo)
+        self.form.set_options(self.fo)
+        if not self.busy:
+            self._refresh_table(self.table.currentIndex().row())
+
     def refresh_options(self) -> None:
+        """Rebuild the dropdowns from Perk: a recent draft plus every draft in the list."""
+        ids = self._expense_ids_for_options()
+
         def load():
             eid = self.svc.recent_open_draft_id()
-            return self.svc.form_options(eid) if eid else None
+            return self._load_options(list(dict.fromkeys(([eid] if eid else []) + ids)))
 
         def done(fo):
             if fo:
-                self.fo = fo
-                self.store.cache_form_options(fo)
-                self.form.set_options(fo)
+                self._use_options(fo, replace=True)
                 self.status.showMessage("Dropdowns updated from Perk.", 4000)
             elif not self.fo:
                 self.status.showMessage("Dropdowns will load after the first receipt is sent to Perk.", 8000)
@@ -963,20 +990,39 @@ class MainWindow(QMainWindow):
 
         def step(it):
             self.wf.read_with_perk(it, self.fo)
-            if not self.fo and it.perk_expense_id:
-                self.fo = self.svc.form_options(it.perk_expense_id)
-                self.store.cache_form_options(self.fo)
-                self.wf.apply_defaults(it, self.fo)
+            if it.perk_expense_id and it.read_by_perk:
+                # This draft's own lists: Perk may have picked a category only it offers.
+                mine = self._load_options([it.perk_expense_id])
+                if mine:
+                    self.fo = mine if not self.fo else self.fo.merged(mine)
+                    self.store.cache_form_options(self.fo)
+                    self.wf.apply_defaults(it, self.fo)
             self._auto_project(it)
             self.store.save_item(it)
 
         self._run_batch("Read Receipts", items, step)
 
-    def save_to_perk(self) -> None:
+    def save_to_perk(self, _checked: bool = False, options_checked: bool = False) -> None:
         items = [it for it in (self.checked_items() or self.target_items())
                  if it.stage in (Stage.READ_BY_PERK, Stage.FIELDS_SAVED, Stage.PARTICIPANTS_SAVED)]
         if not items:
             self.status.showMessage("Press Read Receipts first, then save your changes.", 6000)
+            return
+        unknown = [it.perk_expense_id for it in items if self.fo and not self.fo.knows(it)]
+        if unknown and not options_checked:
+            # A value the dropdowns don't list (e.g. a category Perk picked that only that draft offers):
+            # ask Perk for that draft's lists before calling it unavailable.
+            def done(fo):
+                self._set_busy(False)
+                self._use_options(fo)
+                self.save_to_perk(options_checked=True)
+
+            def failed(e):
+                self._set_busy(False)
+                self.save_to_perk(options_checked=True)
+
+            self._set_busy(True, "Checking Perk's lists…")
+            worker.run(self._load_options, unknown, on_done=done, on_failed=failed)
             return
         bad = [(it, validate(it, self.fo, self.cfg)) for it in items]
         bad = [(it, e) for it, e in bad if e]

@@ -136,3 +136,11 @@ While Read Receipts, Save to Perk or Submit runs, the totals in the bottom bar a
 "Perk is reading your receipts… 2 of 5 · <receipt> · 0:42" (elapsed time ticks every second). The receipt being
 worked on shows a spinner with "Reading… / Saving… / Submitting…", the ones still to do show "Waiting…", and each
 receipt's details appear in the list as soon as Perk finishes it. The cursor shows the busy arrow.
+
+## Fix: "Category is no longer available in Perk" (2026-12-14)
+
+Perk gives each draft its own form options (categories depend on the expense), and the app cached one draft's lists.
+When Perk auto-picked a category for another receipt (e.g. WHSmith) that wasn't in those cached lists, the app
+wrongly blocked Save. Now the dropdowns are the union of every draft's lists: each receipt's lists are loaded after
+Perk reads it, "Refresh Perk dropdowns" and start-up load them for every draft in the list, and Save to Perk asks
+Perk for a draft's lists before calling one of its values unavailable.

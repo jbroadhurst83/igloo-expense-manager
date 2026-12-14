@@ -379,3 +379,18 @@ def test_submitted_status_values():
     from igloo_app.workflow import is_submitted_status
     assert not any(is_submitted_status(s) for s in (None, "", 0, 1, "0", "Draft", "needsRevision"))
     assert all(is_submitted_status(s) for s in (2, 3, "2", "InApproval", "inReview"))
+
+
+def test_form_options_merge_and_knows():
+    a = FormOptions(categories=[Option("ProjectLunch", "Project - Lunch")], cost_objects=[Option("cc1", "Project Delivery")],
+                    tags={CARD_DIM: [Option("ccard", "Company Credit Card")]}, currencies=["AUD"])
+    b = FormOptions(categories=[Option("ProjectSnacks", "Project - Snacks"), Option("ProjectLunch", "Project - Lunch")],
+                    tags={CARD_DIM: [Option("pers", "Personal Expense")], "dim2": [Option("x", "X")]}, currencies=["USD"])
+    item = ExpenseItem(path="r.jpg", sha256="s", category_id="ProjectSnacks", cost_center_id="cc1", tags={CARD_DIM: "ccard"})
+    assert not a.knows(item)
+    m = a.merged(b)
+    assert m.knows(item)
+    assert [c.id for c in m.categories] == ["ProjectLunch", "ProjectSnacks"]
+    assert [o.id for o in m.tags[CARD_DIM]] == ["ccard", "pers"] and "dim2" in m.tags
+    assert m.currencies == ["AUD", "USD"]
+    assert validate(item, m, DEFAULT) == [e for e in validate(item, m, DEFAULT) if "no longer available" not in e]

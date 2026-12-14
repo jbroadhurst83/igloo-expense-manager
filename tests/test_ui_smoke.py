@@ -319,3 +319,42 @@ def test_busy_indicator_while_perk_works(app, tmp_path, monkeypatch):
     assert not w.busybar.isVisibleTo(w) and not w.busybar.spinner.spinning and w.summary.isVisibleTo(w)
     assert QtWidgets.QApplication.overrideCursor() is None
     w.close()
+
+
+def test_category_only_its_draft_offers_is_not_called_unavailable(app, tmp_path, monkeypatch):
+    """Perk gives each draft its own category list. A category Perk picked for one receipt that isn't in the
+    cached lists is checked against that draft's lists before Save to Perk calls it unavailable."""
+    from igloo_app.models import ExpenseItem, Stage
+    from igloo_app.ui.main_window import MainWindow
+
+    base = FormOptions(categories=[Option("ProjectLunch", "Project - Lunch")], cost_objects=[Option("c1", "Project Delivery")],
+                       tags={}, currencies=["AUD"])
+    asked = []
+
+    class Svc:
+        def recent_open_draft_id(self):
+            return None
+
+        def form_options(self, eid):
+            asked.append(eid)
+            return FormOptions(categories=[Option("ProjectSnacks", "Project - Snacks")], cost_objects=[], tags={},
+                               currencies=["AUD"], loaded_from_expense=eid)
+
+    store = Store.for_user(tmp_path, "u1")
+    store.cache_form_options(base)
+    store.save_item(ExpenseItem(path=str(tmp_path / "r.jpg"), sha256="s", stage=Stage.READ_BY_PERK, perk_expense_id="E9",
+                                merchant="WHSmith", expense_date="2026-12-13", total_amount=5.5, currency="AUD",
+                                category_id="ProjectSnacks", cost_center_id="c1", comment="c"))
+    w = MainWindow(Svc(), store, company.load(tmp_path), Participant(email="me@x.com", name="Me"), "Me", lambda: None)
+    assert pump(app, lambda: w.fo.name_of("categories", "ProjectSnacks"))   # loaded at start-up for drafts in the list
+    warnings, saved = [], []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *a, **k: warnings.append(a[2]))
+    monkeypatch.setattr(w.wf, "save_to_perk", lambda it, fo: saved.append(it.merchant))
+    # Even if the cached lists lack it at Save time, Perk is asked first.
+    w.fo = base
+    w.table.selectRow(0)
+    w.save_to_perk()
+    assert pump(app, lambda: saved or warnings)
+    assert saved == ["WHSmith"] and not warnings and "E9" in asked
+    assert pump(app, lambda: not w.busy)
+    w.close()
