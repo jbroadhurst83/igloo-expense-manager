@@ -46,6 +46,7 @@ STAGE_TEXT = {
     Stage.ERROR: "Error",
 }
 COLS = ["", "Receipt", "Amount", "Project", "Status"]
+RECENT_FOR_OPTIONS = 10   # recent Perk expenses whose dropdown lists are joined on refresh
 SUBTITLE = Qt.ItemDataRole.UserRole + 1
 SAVED = Qt.ItemDataRole.UserRole + 2   # status cell: Perk confirmed the latest details -> green tick
 BUSY = Qt.ItemDataRole.UserRole + 3    # status cell: "active" (Perk working on it now) or "queued"
@@ -923,13 +924,27 @@ class MainWindow(QMainWindow):
         if not self.busy:
             self._refresh_table(self.table.currentIndex().row())
 
+    def _options_summary(self) -> str:
+        if not self.fo:
+            return "none yet"
+        parts = [f"{len(self.fo.categories)} categories"]
+        for tf in self.cfg.tag_fields:
+            parts.append(f"{len(self.fo.tags.get(tf.dimension, []))} {tf.label}")
+        return ", ".join(parts)
+
     def refresh_options(self) -> None:
         """Rebuild the dropdowns from Perk: a recent draft plus every draft in the list."""
         ids = self._expense_ids_for_options()
 
         def load():
             eid = self.svc.recent_open_draft_id()
-            return self._load_options(list(dict.fromkeys(([eid] if eid else []) + ids)))
+            # Perk gives each expense its own lists, so join several: the drafts here plus recent
+            # expenses. That way every Project Name (and category) Perk offers shows in the dropdowns.
+            try:
+                recent = self.svc.recent_expense_ids(RECENT_FOR_OPTIONS)
+            except Exception:   # noqa: BLE001
+                recent = []
+            return self._load_options(list(dict.fromkeys(([eid] if eid else []) + ids + recent)))
 
         def done(fo):
             if fo:
@@ -1158,6 +1173,7 @@ class MainWindow(QMainWindow):
                                     f"Connected to Perk as {self.me.name} <{self.me.email}>.\n"
                                     f"Roles: {', '.join(map(str, (u or {}).get('roles', [])))}\n"
                                     f"Dropdowns loaded from draft: {self.fo.loaded_from_expense if self.fo else 'none'}\n"
+                                    f"Perk lists loaded: {self._options_summary()}\n"
                                     f"Logs (no passwords or tokens): {logs_dir()}")
         worker.run(self.svc.current_user, on_done=done, on_failed=lambda e: QMessageBox.warning(
             self, "Connection diagnostics", f"Perk connection failed: {e}\nLogs: {logs_dir()}"))

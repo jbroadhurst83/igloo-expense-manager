@@ -314,8 +314,12 @@ class ExpenseForm(QScrollArea):
         self.tax.setText(f"{item.tax:.2f}" if item.tax is not None else "None found on the receipt")
         fill_combo(self.category, fo.categories, item.category_id)
         fill_combo(self.cost, fo.cost_objects, item.cost_center_id)
-        for dim, cb in self.tag_combos.items():
-            fill_combo(cb, fo.tags.get(dim, []), item.tags.get(dim, ""), "Add…")
+        for tf in self.cfg.tag_fields:
+            cb, opts = self.tag_combos[tf.dimension], fo.tags.get(tf.dimension, [])
+            if tf.key == "project":   # a long list of codes: alphabetical, type to search
+                opts = sorted(opts, key=lambda o: o.name.lower())
+                cb.setToolTip(f"{tf.help}\n{len(opts)} projects from Perk. Type to search." if opts else tf.help)
+            fill_combo(cb, opts, item.tags.get(tf.dimension, ""), "Add…")
         self.comment.setPlainText(item.comment)
         self.participants.set_people(item.participants)
         self.warn.setText("\n".join(item.perk_warnings + ([item.last_error] if item.last_error else [])))

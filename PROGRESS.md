@@ -149,3 +149,11 @@ Perk for a draft's lists before calling one of its values unavailable.
 
 The tick-box column header is a tick box itself: click it to tick every receipt, click again to untick all (it shows a
 dash when only some are ticked). Also Edit › Select all receipts (Ctrl+A) and Deselect all receipts (Ctrl+Shift+A).
+
+## Project Name dropdown: every Perk option (2026-12-14)
+
+Perk returns form options per expense, so one draft's list can miss project codes. "Refresh Perk dropdowns" (and
+start-up) now joins the lists of the drafts in the app, a recent draft and the 10 most recent expenses. The receipt's
+Project Name dropdown is sorted A-Z and searchable, and its tooltip shows how many came from Perk. If Perk's tool
+declares a limit argument, the app asks for its maximum; the log records which arguments the tool takes and how many
+options each list returned (Tools › Connection diagnostics shows the totals).

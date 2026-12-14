@@ -18,6 +18,7 @@ RECEIPT_TYPES = {
     ".heif": "image/heif", ".webp": "image/webp", ".pdf": "application/pdf",
 }
 MAX_RECEIPT_BYTES = 10 * 1024 * 1024
+LIMIT_ARGS = {"limit", "max_results", "page_size", "tag_limit", "tags_limit", "options_limit"}
 
 
 class PerkToolError(Exception):
@@ -101,12 +102,36 @@ class PerkService:
             rows = self.query(limit=1, order_by=[{"field": "expenseDate", "dir": "desc"}])
         return rows[0]["id"] if rows else None
 
+    def tool_schema(self, tool: str) -> dict:
+        """The tool's input schema from Perk (read once per session); {} if unavailable."""
+        if not hasattr(self, "_schemas"):
+            try:
+                with self._lock:
+                    tools = self._c().list_tools()
+                self._schemas = {t.get("name"): t.get("inputSchema") or {} for t in tools}
+                props = sorted((self._schemas.get("expenses_get_expense_form_options") or {}).get("properties", {}))
+                log.info("Perk form options tool takes: %s", ", ".join(props) or "(no schema)")
+            except Exception:   # noqa: BLE001  schema is a nicety; never block on it
+                log.debug("tools/list failed", exc_info=True)
+                self._schemas = {}
+        return self._schemas.get(tool) or {}
+
     def form_options(self, expense_id: str) -> FormOptions:
-        payload = self.call("expenses_get_expense_form_options", {
-            "expense_id": expense_id,
-            "fields": ["categories", "costObjects", "tags", "currencies"],
-        })
-        return parse_form_options(payload, expense_id)
+        args: dict[str, Any] = {"expense_id": expense_id, "fields": ["categories", "costObjects", "tags", "currencies"]}
+        # If Perk caps how many options it returns, ask for as many as it allows (e.g. every Project Name).
+        props = self.tool_schema("expenses_get_expense_form_options").get("properties", {}) or {}
+        for name, spec in props.items():
+            if name.lower() in LIMIT_ARGS and isinstance(spec, dict) and spec.get("type") in ("integer", "number"):
+                args[name] = int(spec.get("maximum") or 1000)
+        payload = self.call("expenses_get_expense_form_options", args)
+        fo = parse_form_options(payload, expense_id)
+        log.info("Form options for %s: %d categories, %s", expense_id, len(fo.categories),
+                 ", ".join(f"{len(v)} options in tag {k[:8]}" for k, v in fo.tags.items()))
+        return fo
+
+    def recent_expense_ids(self, limit: int = 10) -> list[str]:
+        rows = self.query(limit=limit, order_by=[{"field": "expenseDate", "dir": "desc"}])
+        return [str(r["id"]) for r in rows if r.get("id")]
 
     # -- writes ---------------------------------------------------------------
     def request_receipt_upload(self, file_name: str, content_type: str, size: int, expense_id: str = "") -> dict:

@@ -386,3 +386,36 @@ def test_select_all_and_deselect_all(app, tmp_path):
     w.deselect_all()                      # Edit › Deselect all receipts (Ctrl+Shift+A)
     assert w.checked_items() == []
     w.close()
+
+
+
+def test_project_name_dropdown_joins_every_expenses_list(app, tmp_path):
+    """Perk gives each expense its own Project Name options; the receipt's dropdown shows them all, sorted."""
+    from pathlib import Path
+    from igloo_app.models import ExpenseItem, Stage
+    from igloo_app.ui.main_window import MainWindow
+    cfg = company.load(Path("/nonexistent"))
+    dim = cfg.field("project").dimension
+    lists = {"D": ["MK153"], "E1": ["IGV1146", "E7051"], "R1": ["IGV1004"], "R2": ["E7051", "E7300"]}
+
+    class Svc:
+        def recent_open_draft_id(self):
+            return "D"
+
+        def recent_expense_ids(self, limit):
+            return ["R1", "R2"]
+
+        def form_options(self, eid):
+            return FormOptions(tags={dim: [Option(n.lower(), n) for n in lists[eid]]}, loaded_from_expense=eid)
+
+    store = Store.for_user(tmp_path, "u1")
+    store.save_item(ExpenseItem(path=str(tmp_path / "r.jpg"), sha256="s", stage=Stage.READ_BY_PERK,
+                                perk_expense_id="E1", merchant="Shell"))
+    w = MainWindow(Svc(), store, cfg, Participant(email="me@x.com", name="Me"), "Me", lambda: None)
+    assert pump(app, lambda: w.fo and len(w.fo.tags.get(dim, [])) == 5)
+    w.table.selectRow(0)
+    app.processEvents()
+    cb = w.form.tag_combos[dim]
+    assert [cb.itemText(i) for i in range(1, cb.count())] == ["E7051", "E7300", "IGV1004", "IGV1146", "MK153"]
+    assert "5 projects from Perk" in cb.toolTip()
+    w.close()

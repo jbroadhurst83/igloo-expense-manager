@@ -394,3 +394,31 @@ def test_form_options_merge_and_knows():
     assert [o.id for o in m.tags[CARD_DIM]] == ["ccard", "pers"] and "dim2" in m.tags
     assert m.currencies == ["AUD", "USD"]
     assert validate(item, m, DEFAULT) == [e for e in validate(item, m, DEFAULT) if "no longer available" not in e]
+
+
+def test_form_options_asks_for_every_option_perk_allows():
+    from igloo_app.service import PerkService
+
+    class Client:
+        def __init__(self):
+            self.args = None
+
+        def list_tools(self):
+            return [{"name": "expenses_get_expense_form_options", "inputSchema": {"properties": {
+                "expense_id": {"type": "string"}, "limit": {"type": "integer", "maximum": 500}}}}]
+
+        def call_tool(self, name, args):
+            self.args = args
+            return {"structuredContent": {"formOptions": {"tags": {CARD_DIM: [{"id": "a", "name": "A"}]}}}}
+
+    c = Client()
+    fo = PerkService(lambda: c).form_options("E1")
+    assert c.args["limit"] == 500 and c.args["expense_id"] == "E1" and fo.tags[CARD_DIM][0].name == "A"
+
+    class NoSchema(Client):
+        def list_tools(self):
+            raise RuntimeError("no")
+
+    c2 = NoSchema()
+    PerkService(lambda: c2).form_options("E2")
+    assert "limit" not in c2.args   # never send an argument Perk didn't declare
