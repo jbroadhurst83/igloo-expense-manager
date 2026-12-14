@@ -140,6 +140,7 @@ class ParticipantsEditor(QWidget):
 class ExpenseForm(QScrollArea):
     changed = Signal(object)   # ExpenseItem
     project_picked = Signal(object, str)   # ExpenseItem, project id ("" = none)
+    load_all_projects = Signal()           # "Missing a project? Load Perk's full list"
 
     def __init__(self, cfg: CompanyConfig, store_getter):
         super().__init__()
@@ -221,6 +222,11 @@ class ExpenseForm(QScrollArea):
             self.tag_combos[tf.dimension] = cb
             form.addRow(lab(tf.label + ("*" if tf.required else "")), cb)
             cb.currentIndexChanged.connect(self._edited)
+            if tf.key == "project":
+                more = QLabel("<a href='#'>Missing a project? Load Perk's full list</a>", objectName="Help")
+                more.setToolTip("Opens Perk in Edge and reads every Project Name. Nothing is changed in Perk.")
+                more.linkActivated.connect(lambda _l: self.load_all_projects.emit())
+                form.addRow("", more)
         form.addRow(lab("Comments*"), self.comment)
         outer.addLayout(form)
 

@@ -54,6 +54,14 @@ def participants_writer():
     return write
 
 
+def tag_loader():
+    """Perk web step that reads a dropdown's full option list (read-only), if the browser component is installed."""
+    if importlib.util.find_spec("playwright") is None:
+        return None
+    from igloo_perk.web_tags import load_tag_options
+    return load_tag_options
+
+
 class Controller:
     def __init__(self, app: QApplication):
         self.app = app
@@ -100,7 +108,8 @@ class Controller:
             log.debug("could not store user label", exc_info=True)
         store = Store.for_user(app_data_dir(), uid)
         self.main = MainWindow(self.svc, store, self.cfg, me, name or "Account", self.sign_out,
-                               participants_writer=participants_writer())
+                               participants_writer=participants_writer(),
+                               tag_loader=tag_loader())
         self.main.show()
         if self.login:
             self.login.close()

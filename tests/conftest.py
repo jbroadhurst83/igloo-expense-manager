@@ -1,3 +1,4 @@
+import pytest
 import sys
 from pathlib import Path
 
@@ -13,3 +14,16 @@ try:   # the browser engine (Uber email -> PDF) must load before any QApplicatio
     prepare_app()
 except ImportError:
     pass
+
+
+@pytest.fixture(autouse=True)
+def _no_modal_info_boxes(monkeypatch):
+    """Messages pop up in the middle of the window; in tests record them instead of blocking."""
+    shown = []
+    try:
+        from PySide6.QtWidgets import QMessageBox
+    except Exception:   # noqa: BLE001  (no Qt in this environment)
+        yield shown
+        return
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: shown.append(a[2] if len(a) > 2 else ""))
+    yield shown

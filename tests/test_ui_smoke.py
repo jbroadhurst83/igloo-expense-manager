@@ -419,3 +419,88 @@ def test_project_name_dropdown_joins_every_expenses_list(app, tmp_path):
     assert [cb.itemText(i) for i in range(1, cb.count())] == ["E7051", "E7300", "IGV1004", "IGV1146", "MK153"]
     assert "5 projects from Perk" in cb.toolTip()
     w.close()
+
+
+def test_messages_pop_up_in_the_middle(app, tmp_path, _no_modal_info_boxes):
+    from igloo_app.ui.main_window import MainWindow
+
+    class Svc:
+        def recent_open_draft_id(self):
+            return None
+
+    w = MainWindow(Svc(), Store.for_user(tmp_path, "u1"), company.load(tmp_path),
+                   Participant(email="me@x.com", name="Me"), "Me", lambda: None)
+    w.send_to_perk()
+    w.save_to_perk()
+    w.submit()
+    shown = _no_modal_info_boxes
+    assert any("Nothing to send" in m for m in shown)
+    assert any("Read Receipts first" in m for m in shown) and any("fully saved" in m for m in shown)
+    assert w.status.currentMessage() == ""
+    w.close()
+
+
+def test_full_project_list_from_perk_web_form(app, tmp_path, monkeypatch, _no_modal_info_boxes):
+    """Perk's web form shows more Project Names than its expense tools; read them (read-only) and add them."""
+    from igloo_app.models import ExpenseItem, Stage
+    from igloo_app.ui.main_window import MainWindow
+    from igloo_perk.web_tags import WebTagResult
+    cfg = company.load(tmp_path)
+    dim = cfg.field("project").dimension
+
+    class Svc:
+        def recent_open_draft_id(self):
+            return None
+
+    calls = []
+
+    def loader(url, label):
+        calls.append((url, label))
+        names = ["IGV1146", "IGV1211 RMIT", "IGV1216 Shell"]
+        return WebTagResult(names=names, ids={"IGV1146": "p1146", "IGV1211 RMIT": "p1211", "IGV1216 Shell": "p1216"})
+
+    store = Store.for_user(tmp_path, "u1")
+    store.cache_form_options(FormOptions(tags={dim: [Option("p1146", "IGV1146")]}))
+    store.save_item(ExpenseItem(path=str(tmp_path / "r.jpg"), sha256="s", stage=Stage.READ_BY_PERK, perk_expense_id="E1",
+                                expense_url="https://app.perk.com/expenses/E1", merchant="Eat House"))
+    w = MainWindow(Svc(), store, cfg, Participant(email="me@x.com", name="Me"), "Me", lambda: None, tag_loader=loader)
+    monkeypatch.setattr(QtWidgets.QMessageBox, "question", lambda *a, **k: QtWidgets.QMessageBox.StandardButton.Yes)
+    w.load_all_project_names()
+    assert pump(app, lambda: not w.busy and calls)
+    assert calls == [("https://app.perk.com/expenses/E1", "Project Name")]
+    assert {o.name for o in w.fo.tags[dim]} == {"IGV1146", "IGV1211 RMIT", "IGV1216 Shell"}
+    assert any("Loaded 3" in m and "2 new" in m for m in _no_modal_info_boxes)
+    # Kept across a refresh that replaces the lists, and across restarts.
+    w._use_options(FormOptions(tags={dim: [Option("p1146", "IGV1146")]}), replace=True)
+    assert len(w.fo.tags[dim]) == 3
+    w.close()
+    w2 = MainWindow(Svc(), store, cfg, Participant(email="me@x.com", name="Me"), "Me", lambda: None)
+    assert len(w2.fo.tags[dim]) == 3
+    w2.close()
+
+
+def test_web_project_list_with_other_ids_is_not_used(app, tmp_path, _no_modal_info_boxes, monkeypatch):
+    from igloo_app.models import ExpenseItem, Stage
+    from igloo_app.ui.main_window import MainWindow
+    from igloo_perk.web_tags import WebTagResult
+    cfg = company.load(tmp_path)
+    dim = cfg.field("project").dimension
+
+    class Svc:
+        def recent_open_draft_id(self):
+            return None
+
+    store = Store.for_user(tmp_path, "u1")
+    store.cache_form_options(FormOptions(tags={dim: [Option("p1146", "IGV1146")]}))
+    store.save_item(ExpenseItem(path=str(tmp_path / "r.jpg"), sha256="s", stage=Stage.READ_BY_PERK, perk_expense_id="E1",
+                                expense_url="https://app.perk.com/expenses/E1", merchant="Eat House"))
+    w = MainWindow(Svc(), store, cfg, Participant(email="me@x.com", name="Me"), "Me", lambda: None,
+                   tag_loader=lambda u, l: WebTagResult(names=["IGV1146", "IGV1216 Shell"],
+                                                        ids={"IGV1146": "web-1", "IGV1216 Shell": "web-2"}))
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "question", lambda *a, **k: QtWidgets.QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *a, **k: warnings.append(a[2]))
+    w.load_all_project_names()
+    assert pump(app, lambda: not w.busy and warnings)
+    assert "don't match" in warnings[0] and len(w.fo.tags[dim]) == 1 and not store.get(f"web_tag_options:{dim}")
+    w.close()

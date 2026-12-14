@@ -157,3 +157,18 @@ start-up) now joins the lists of the drafts in the app, a recent draft and the 1
 Project Name dropdown is sorted A-Z and searchable, and its tooltip shows how many came from Perk. If Perk's tool
 declares a limit argument, the app asks for its maximum; the log records which arguments the tool takes and how many
 options each list returned (Tools › Connection diagnostics shows the totals).
+
+## Full Project Name list from the Perk web form (2026-12-14)
+
+Jesse's Perk web form lists many more Project Names (IGV1211 RMIT, IGV1216 Shell…) than the MCP form options return.
+New read-only web step (`igloo_perk/web_tags.py`, same Edge profile as participants): opens one draft, opens the
+"Project Name" dropdown, scrolls it to the end, reads every option, and takes each option's id from the JSON the page
+loaded. Never selects an option or clicks Save/Submit/Delete. Run from the link under the receipt's Project Name
+("Missing a project? Load Perk's full list") or Tools › Load all Perk project names. The list is saved and added to
+Perk's MCP lists on every refresh. Safety: if any name has a different id in the web data than in Perk's MCP list,
+the web list is not used (ids must be the ones the expense tools accept).
+
+## Messages pop up (2026-12-14)
+
+Messages that answer something the user did (nothing to send, save first, results, imports, saved locally…) now
+appear as a box in the middle of the window. Background events (phone/Uber arrivals) and progress stay in the bar.
