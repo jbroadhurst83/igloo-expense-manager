@@ -95,3 +95,16 @@ def test_only_results_containing_the_keyword():
     assert matching(shown, "IGV-1216") == ["IGV1216 Shell"]
     assert matching(shown, "shell") == ["IGV1216 Shell"]
     assert matching(["IGV1216 Shell"], "Royal Dutch") == ["IGV1216 Shell"]   # Perk matched something else: keep it
+
+
+def test_only_the_search_answer_ends_the_wait():
+    from types import SimpleNamespace as NS
+    from igloo_perk.web_tags import is_search_response
+
+    def resp(url, method="GET", body=None, ctype="application/json"):
+        return NS(url=url, headers={"content-type": ctype}, request=NS(method=method, post_data=body))
+
+    assert is_search_response(resp("https://app.perk.com/api/tags?search=IGV%201216"), "igv 1216")
+    assert is_search_response(resp("https://app.perk.com/api/tags", "POST", '{"query":"Shell"}'), "shell")
+    assert not is_search_response(resp("https://app.perk.com/api/notifications"), "shell")   # unrelated JSON
+    assert not is_search_response(resp("https://app.perk.com/x?search=shell", ctype="text/html"), "shell")
