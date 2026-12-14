@@ -577,8 +577,34 @@ class MainWindow(QMainWindow):
         self.uber = UberInbox(
             self.store, self.cfg.uber, self.store.path.parent / "uber-receipts", self.add_paths,
             lambda msg: self.status.showMessage(msg, 10000),
-            lambda: {it.source_key for it in self.items + self.submitted if it.source_key}, self)
+            lambda: {it.source_key for it in self.items + self.submitted if it.source_key}, self,
+            base_dir=self._uber_base)
         self.uber.start()
+        self._rehome_uber_receipts()
+
+    def _uber_base(self) -> Path | None:
+        """Where Uber receipts get their project folders: next to the phone receipts (Dropbox › Apps ›
+        Igloo Receipts › <project>), or else the Dropbox folder the Uber emails arrive in."""
+        if self.phone_folder and self.phone_folder.is_dir():
+            return self.phone_folder
+        if self.uber.folder and self.uber.folder.is_dir():
+            return self.uber.folder
+        return None
+
+    def _rehome_uber_receipts(self) -> None:
+        """Uber receipts imported before they had a project base (their PDFs sat in the app's own data
+        folder) move to the shared one, and into their project's folder if they already have a project."""
+        base = self._uber_base()
+        if not base:
+            return
+        for it in self.items:
+            if not it.source_key or it.stage == Stage.SUBMITTED or not phone_inbox.is_inside(it.path, self.uber.out_dir):
+                continue
+            it.base_dir = str(base)
+            p = next((x for x in self.projects if x.id == it.project_id), None)
+            if p:
+                self._file_into(it, p)
+            self.store.save_item(it)
 
     def uber_settings(self) -> None:
         UberDialog(self.uber, self).exec()
@@ -648,7 +674,7 @@ class MainWindow(QMainWindow):
 
     def _from_phone_unsent(self, it: ExpenseItem) -> bool:
         """A phone receipt (in the synced Dropbox folder) that hasn't gone to Perk yet."""
-        return (not it.stage.in_perk and not it.perk_expense_id
+        return (not it.stage.in_perk and not it.perk_expense_id and not it.source_key
                 and phone_inbox.is_inside(it.path, self.phone_folder))
 
     def remove_selected(self) -> None:
@@ -668,6 +694,11 @@ class MainWindow(QMainWindow):
             return
         failed = []
         for t in targets:
+            if t.source_key and not t.stage.in_perk and not t.perk_expense_id:
+                try:   # a PDF the app made from an Uber email (the email stays in Outlook)
+                    os.remove(t.path)
+                except OSError:
+                    pass
             if t in phone:
                 try:
                     os.remove(t.path)   # Dropbox syncs the deletion; the phone drops it on its next check
