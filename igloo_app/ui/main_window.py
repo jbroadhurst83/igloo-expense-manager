@@ -1063,7 +1063,7 @@ class MainWindow(QMainWindow):
             raise RuntimeError(res.notes[0])
         return [(res.ids[n], n) for n in res.names if n in res.ids]
 
-    def _pick_perk_project(self, parent=None, hint: str = "") -> tuple[str, str] | None:
+    def _pick_perk_project(self, parent=None, hint: str = "", use_label: str = "") -> tuple[str, str] | None:
         """Search Perk's Project Name list; the chosen project is kept in the dropdowns. (id, name) or None."""
         tf = self.cfg.field("project")
         if not tf or self.busy:
@@ -1077,7 +1077,7 @@ class MainWindow(QMainWindow):
         if not eid:
             eid = next((x.perk_expense_id for x in self.items if x.expense_url == url), "")
         dlg = PerkSearchDialog(tf.label, lambda q: self._search_projects(tf.dimension, tf.label, url, eid, q),
-                               parent or self, initial=project_number(hint))
+                               parent or self, initial=project_number(hint), use_label=use_label)
         if dlg.exec() != QDialog.DialogCode.Accepted or not dlg.chosen:
             return None
         oid, name = dlg.chosen
@@ -1085,22 +1085,29 @@ class MainWindow(QMainWindow):
         return oid, name
 
     def search_perk_projects(self) -> None:
-        """Search Perk's Project Name list and set the chosen one on the receipt on screen."""
+        """Search Perk's Project Name list and set the chosen one on the ticked receipts, or the one on screen.
+        With neither, the project is only added to the dropdown."""
         tf = self.cfg.field("project")
-        got = self._pick_perk_project()
+        if not tf:
+            return
+        targets = [it for it in self.target_items() if it.stage != Stage.SUBMITTED]
+        label = ("Add to dropdown" if not targets else "Use this project" if len(targets) == 1
+                 else f"Use on {len(targets)} receipts")
+        got = self._pick_perk_project(use_label=label)
         if not got:
             return
         oid, name = got
-        it = self.form.item
-        if it and it.stage != Stage.SUBMITTED:
+        for it in targets:
             it.tags[tf.dimension] = oid
             it.dirty = True
-            self.store.save_item(it)
-            self.form.load(it)
             self._item_edited(it)
-            self.notify(f"“{name}” is set as the {tf.label} on this receipt. Save to Perk to keep it.", "Search Perk")
-        else:
+        if self.form.item in targets:
+            self.form.load(self.form.item)
+        if not targets:
             self.notify(f"“{name}” is now in the {tf.label} dropdown.", "Search Perk")
+        else:
+            which = "this receipt" if len(targets) == 1 else f"{len(targets)} receipts"
+            self.notify(f"“{name}” is set as the {tf.label} on {which}. Save to Perk to keep it.", "Search Perk")
 
     def _remember_web_option(self, dim: str, oid: str, name: str) -> None:
         """Keep a project found by search in the dropdown from now on (also after refreshes and restarts)."""

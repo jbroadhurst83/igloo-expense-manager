@@ -469,8 +469,8 @@ def _fake_dialog(monkeypatch, query, pick=0, seen=None):
     from igloo_app.ui import main_window
 
     class Dlg:
-        def __init__(self, label, search, parent=None, initial=""):
-            self.search, self.chosen, self.initial = search, None, initial
+        def __init__(self, label, search, parent=None, initial="", use_label=""):
+            self.search, self.chosen, self.initial, self.use_label = search, None, initial, use_label
             Dlg.last = self
 
         def exec(self):
@@ -505,6 +505,38 @@ def test_search_perk_projects_sets_the_receipt(app, tmp_path, monkeypatch, _no_m
     # Stays in the dropdown after a refresh that replaces Perk's lists, and after a restart.
     w._use_options(FormOptions(tags={dim: [Option("p1146", "IGV1146")]}), replace=True)
     assert {o.id for o in w.fo.tags[dim]} == {"p1146", "p1216"}
+    w.close()
+
+
+def test_search_perk_projects_ticked_receipts_or_dropdown_only(app, tmp_path, monkeypatch, _no_modal_info_boxes):
+    """Tools › Search Perk projects: ticked receipts all get the project; with none ticked or selected
+    the button says "Add to dropdown" and no receipt changes."""
+    from igloo_app.models import ExpenseItem, Stage
+    from igloo_app.ui import main_window
+    from igloo_perk.web_tags import WebTagResult
+    w, store, dim = _search_window(
+        tmp_path, lambda u, q, l: WebTagResult(names=["IGV1217 Chillicothe"], ids={"IGV1217 Chillicothe": "p1217"}))
+    second = ExpenseItem(path=str(tmp_path / "r2.jpg"), sha256="s2", stage=Stage.READ_BY_PERK, perk_expense_id="E2",
+                         expense_url="https://app.perk.com/expenses/E2", merchant="Cafe")
+    w.items.append(second)
+    store.save_item(second)
+    w._refresh_table()
+    w.set_all_checked(True)
+    _fake_dialog(monkeypatch, "1217")
+    w.search_perk_projects()
+    assert main_window.PerkSearchDialog.last.use_label == "Use on 2 receipts"
+    assert [it.tags.get(dim) for it in w.items] == ["p1217", "p1217"]
+    assert any("2 receipts" in m for m in _no_modal_info_boxes)
+
+    for it in w.items:
+        it.tags.pop(dim, None)
+    w.set_all_checked(False)
+    w.table.clearSelection()
+    w.table.setCurrentIndex(w.model.index(-1, -1))
+    w.search_perk_projects()
+    assert main_window.PerkSearchDialog.last.use_label == "Add to dropdown"
+    assert [it.tags.get(dim) for it in w.items] == [None, None]
+    assert any("is now in the Project Name dropdown" in m for m in _no_modal_info_boxes)
     w.close()
 
 

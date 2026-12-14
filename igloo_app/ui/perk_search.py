@@ -24,7 +24,7 @@ def project_number(text: str) -> str:
 class PerkSearchDialog(QDialog):
     """search(query) runs off the UI thread and returns [(option id, name)]; raises with a message on failure."""
 
-    def __init__(self, label: str, search, parent=None, initial: str = ""):
+    def __init__(self, label: str, search, parent=None, initial: str = "", use_label: str = ""):
         super().__init__(parent)
         self.setWindowTitle(f"Search Perk: {label}")
         self.resize(520, 460)
@@ -56,7 +56,7 @@ class PerkSearchDialog(QDialog):
         self.results.setSpacing(4)
         self.results.itemDoubleClicked.connect(lambda _i: self.use())
         self.results.currentRowChanged.connect(lambda r: self.b_use.setEnabled(r >= 0 and not self.busy))
-        self.b_use = QPushButton("Use this project", objectName="Primary")
+        self.b_use = QPushButton(use_label or "Use this project", objectName="Primary")
         self.b_use.setEnabled(False)
         self.b_use.clicked.connect(self.use)
         self.b_cancel = cancel = QPushButton("Cancel")
