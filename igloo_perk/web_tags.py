@@ -95,13 +95,9 @@ def _wait_for_field(page, url: str, label: str, wait_for_login: bool = True) -> 
     return False
 
 
-def read_options(page, label: str) -> list[str]:
-    """Open the dropdown and scroll it to the end; every option's text, in order."""
-    box = _combobox(page, label).first
-    box.click()
-    listbox = page.get_by_role("listbox").last
-    listbox.wait_for(timeout=10_000)
-    seen: list[str] = []
+def collect(page, listbox, seen: list[str] | None = None) -> list[str]:
+    """Every option in an open dropdown, scrolling through it: virtualised lists only render what's in view."""
+    seen = list(seen or [])
     still = 0
     for _ in range(MAX_SCROLLS):
         texts = [_norm(t) for t in listbox.get_by_role("option").all_inner_texts()]
@@ -123,6 +119,16 @@ def read_options(page, label: str) -> list[str]:
         still = still + 1 if (at_end and not new) else 0
         if still >= 3:
             break
+    return seen
+
+
+def read_options(page, label: str) -> list[str]:
+    """Open the dropdown and scroll it to the end; every option's text, in order."""
+    box = _combobox(page, label).first
+    box.click()
+    listbox = page.get_by_role("listbox").last
+    listbox.wait_for(timeout=10_000)
+    seen = collect(page, listbox)
     page.keyboard.press("Escape")
     return seen
 
@@ -153,8 +159,9 @@ def search_options(page, label: str, query: str, settle_ms: int = 900, response_
         last = now
         if stable * 250 >= settle_ms:
             break
+    found = collect(page, listbox, last)   # matches beyond the first screenful
     page.keyboard.press("Escape")
-    return last
+    return found
 
 
 def matching(names: list[str], query: str) -> list[str]:

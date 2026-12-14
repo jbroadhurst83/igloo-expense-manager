@@ -78,10 +78,12 @@ def test_search_like_a_person_types(tmp_path):
             page.on("response", lambda r: "json" in (r.headers.get("content-type") or "") and docs.append((r.url, r.json())))
             page.goto(f"http://127.0.0.1:{srv.server_port}/index.html")
             names = search_options(page, "Project Name", "shell")
+            many = search_options(page, "Project Name", "IGV")   # more matches than fit on screen
             b.close()
     finally:
         srv.shutdown()
     assert names == ["IGV1216 Shell"]
+    assert many == NAMES   # all 41, though only 8 render at a time
     ids, _ = match_ids(names, docs)
     assert ids == {"IGV1216 Shell": "opt-40"}
 

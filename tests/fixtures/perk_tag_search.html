@@ -5,9 +5,20 @@
 // Like Perk: typing searches the server (after a short pause) and shows the matches.
 let timer = null;
 const cb = document.getElementById('cb');
+// Virtualised like Perk's: only 8 rows are rendered at a time.
+let shown = [], first = 0;
+function render() {
+  const lb = document.getElementById('lb');
+  lb.innerHTML = '<div style="height:' + first * 30 + 'px"></div>' +
+    shown.slice(first, first + 8).map(o => '<div role="option" style="height:30px">' + o.label + '</div>').join('') +
+    '<div style="height:' + Math.max(shown.length - first - 8, 0) * 30 + 'px"></div>';
+}
 function show(items) {
-  document.getElementById('pop').innerHTML = '<div role="listbox">' +
-    items.map(o => '<div role="option">' + o.label + '</div>').join('') + '</div>';
+  shown = items; first = 0;
+  document.getElementById('pop').innerHTML = '<div role="listbox" id="lb" style="height:240px;overflow:auto"></div>';
+  const lb = document.getElementById('lb');
+  lb.addEventListener('scroll', () => { first = Math.min(Math.floor(lb.scrollTop / 30), Math.max(shown.length - 8, 0)); render(); });
+  render();
 }
 cb.addEventListener('input', () => {
   clearTimeout(timer);
@@ -15,7 +26,7 @@ cb.addEventListener('input', () => {
     await new Promise(ok => setTimeout(ok, 1500));   // a slow search
     const r = await fetch('/api/spend/tags/options.json?search=' + encodeURIComponent(cb.value));
     const all = (await r.json()).data.items;
-    show(all.filter(o => o.label.toLowerCase().includes(cb.value.toLowerCase())).slice(0, 20));
+    show(all.filter(o => o.label.toLowerCase().includes(cb.value.toLowerCase())));
   }, 300);
 });
 cb.addEventListener('click', () => show([]));
