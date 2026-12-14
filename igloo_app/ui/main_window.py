@@ -6,7 +6,7 @@ import os
 from collections import defaultdict
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt
+from PySide6.QtCore import QEvent, QFileSystemWatcher, QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QFont, QFontMetrics, QPainter, QPen, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
@@ -18,7 +18,7 @@ from igloo_perk.config import logs_dir
 from ..company import CompanyConfig
 from ..models import ExpenseItem, FormOptions, Participant, Stage, sha256_file
 from ..service import RECEIPT_TYPES, PerkService
-from .. import projects
+from .. import phone_inbox, projects, uber_mail
 from ..store import UNCONFIRMED, Store
 from ..validation import validate
 from ..workflow import DuplicateReceipt, Workflow
@@ -27,6 +27,8 @@ from .dialogs import FieldPicker, PresetsDialog, apply_values, preset_values, st
 from .form import ExpenseForm
 from .preview import ReceiptPreview
 from .projects_dialog import MOVE_KEY, ProjectsDialog
+from .uber_dialog import UberDialog
+from .uber_inbox import UberInbox
 
 log = logging.getLogger(__name__)
 
@@ -166,6 +168,8 @@ class MainWindow(QMainWindow):
         self.form.set_options(self.fo)
         self.form.set_projects(self.projects)
         self.refresh_options()
+        self._init_phone_inbox()
+        self._init_uber()
 
     # ------------------------------------------------------------------ layout
     def _build_menu(self, user_label: str) -> None:
@@ -177,7 +181,9 @@ class MainWindow(QMainWindow):
             a.triggered.connect(fn)
             f.addAction(a)
         t = mb.addMenu("&Tools")
-        for text, fn in (("Projects (travel dates)…", self.edit_projects), ("Presets…", self.presets), ("Refresh Perk dropdowns", self.refresh_options),
+        for text, fn in (("Projects (travel dates)…", self.edit_projects), ("Phone receipts folder…", self.choose_phone_folder),
+                         ("Uber receipts…", self.uber_settings),
+                         ("Presets…", self.presets), ("Refresh Perk dropdowns", self.refresh_options),
                          ("Connection diagnostics", self.diagnostics)):
             a = QAction(text, self)
             a.triggered.connect(fn)
@@ -240,7 +246,7 @@ class MainWindow(QMainWindow):
         self.table.selectionModel().currentRowChanged.connect(lambda cur, _: self._select(cur.row()))
         self.model.itemChanged.connect(self._check_changed)
         ll.addWidget(self.table, 1)
-        hint = QLabel("Drag receipts or a folder here. PDF, JPG, PNG, HEIC, WEBP up to 10 MB.", objectName="Help")
+        hint = QLabel("Drag receipts, Uber emails (.eml, .msg) or a folder here. PDF, JPG, PNG, HEIC, WEBP up to 10 MB.", objectName="Help")
         hint.setWordWrap(True)
         ll.addWidget(hint)
 
@@ -429,8 +435,9 @@ class MainWindow(QMainWindow):
         self.add_paths([u.toLocalFile() for u in e.mimeData().urls()])
 
     def import_files(self) -> None:
-        exts = " ".join("*" + x for x in RECEIPT_TYPES)
-        paths, _ = QFileDialog.getOpenFileNames(self, "Import a Receipt", str(Path.home()), f"Receipts ({exts})")
+        exts = " ".join("*" + x for x in [*RECEIPT_TYPES, *uber_mail.MAIL_TYPES])
+        paths, _ = QFileDialog.getOpenFileNames(self, "Import a Receipt", str(Path.home()),
+                                                f"Receipts and Uber emails ({exts})")
         self.add_paths(paths)
 
     def import_folder(self) -> None:
@@ -438,7 +445,78 @@ class MainWindow(QMainWindow):
         if d:
             self.add_paths([d])
 
-    def add_paths(self, paths: list[str]) -> None:
+    # ------------------------------------------------------------------ phone receipts (Dropbox)
+    def _init_phone_inbox(self) -> None:
+        self.phone_folder: Path | None = None
+        self._unreadable: set[str] = set()   # files a phone-folder scan couldn't read yet
+        self._phone_watch = QFileSystemWatcher(self)
+        self._phone_watch.directoryChanged.connect(lambda _: QTimer.singleShot(
+            (phone_inbox.SETTLE_SECONDS + 1) * 1000, self.check_phone_folder))
+        self._phone_timer = QTimer(self)
+        self._phone_timer.setInterval(30_000)   # also catches files that were still settling
+        self._phone_timer.timeout.connect(self.check_phone_folder)
+        self._phone_timer.start()
+        self._find_phone_folder()
+        QTimer.singleShot(0, self.check_phone_folder)
+
+    def _find_phone_folder(self) -> None:
+        """Saved folder, else Dropbox\\Apps\\Igloo Receipts. Re-run while missing: it appears after the
+        phone's first upload syncs, and a saved folder can be offline for a while."""
+        saved = self.store.get(phone_inbox.PREF_FOLDER)
+        found = Path(saved) if saved and Path(saved).is_dir() else (None if saved else phone_inbox.default_folder())
+        if found != self.phone_folder:
+            self.phone_folder = found
+            self._watch_phone_folder()
+
+    def _watch_phone_folder(self) -> None:
+        if self._phone_watch.directories():
+            self._phone_watch.removePaths(self._phone_watch.directories())
+        if self.phone_folder:
+            self._phone_watch.addPath(str(self.phone_folder))
+
+    def choose_phone_folder(self) -> None:
+        start = self.phone_folder or (phone_inbox.dropbox_roots() or [Path.home()])[0]
+        d = QFileDialog.getExistingDirectory(
+            self, "Folder the Igloo Receipts phone app saves to (Dropbox › Apps › Igloo Receipts)", str(start))
+        if not d:
+            return
+        self.phone_folder = Path(d)
+        self.store.put(phone_inbox.PREF_FOLDER, d)
+        self._watch_phone_folder()
+        self.check_phone_folder()
+        self.status.showMessage(f"Watching {d} for receipts from your phone.", 8000)
+
+    def check_phone_folder(self) -> None:
+        if not self.phone_folder or not self.phone_folder.is_dir():
+            self._find_phone_folder()
+        if not self.phone_folder or self.busy:
+            return
+        if self.phone_folder.is_dir():   # folder offline (Dropbox not running): don't treat files as deleted
+            self._drop_deleted_phone_receipts()
+        seen = set(self.store.get(phone_inbox.PREF_SEEN, []) or [])
+        new = phone_inbox.scan(self.phone_folder, seen, RECEIPT_TYPES)
+        if not new:
+            return
+        self._unreadable.clear()
+        added = self.add_paths([str(p) for p, _ in new], source="your phone")
+        # A file that couldn't be read yet (still downloading, locked) is tried again next scan.
+        seen.update(k for p, k in new if str(p) not in self._unreadable)
+        self.store.put(phone_inbox.PREF_SEEN, sorted(seen))
+        if added:
+            log.info("Imported %d receipt(s) from the phone folder", added)
+
+    # ------------------------------------------------------------------ Uber receipts (emails)
+    def _init_uber(self) -> None:
+        self.uber = UberInbox(
+            self.store, self.cfg.uber, self.store.path.parent / "uber-receipts", self.add_paths,
+            lambda msg: self.status.showMessage(msg, 10000),
+            lambda: {it.source_key for it in self.items if it.source_key}, self)
+        self.uber.start()
+
+    def uber_settings(self) -> None:
+        UberDialog(self.uber, self).exec()
+
+    def add_paths(self, paths: list[str], source: str = "", prepare=None) -> int:
         files: list[str] = []
         base: dict[str, str] = {}   # file -> folder it was imported from (project subfolders go there)
         for p in paths:
@@ -450,13 +528,19 @@ class MainWindow(QMainWindow):
             else:
                 files.append(p)
                 base[p] = os.path.dirname(p)
+        mails = [f for f in files if os.path.splitext(f)[1].lower() in uber_mail.MAIL_TYPES]
+        if mails:   # Uber emails (also inside imported folders) become PDF receipts first, then come back here
+            self.uber.import_files(mails)
         files = [f for f in files if os.path.splitext(f)[1].lower() in RECEIPT_TYPES]
+        if mails and not files:
+            return 0
         known = {it.sha256 for it in self.items}
         added, dup_local, dup_perk = 0, 0, []
         for f in files:
             try:
                 h = sha256_file(f)
             except OSError:
+                self._unreadable.add(f)
                 continue
             if h in known:
                 dup_local += 1
@@ -470,33 +554,74 @@ class MainWindow(QMainWindow):
                     it.stage = Stage.AMBIGUOUS   # back to "check in Perk": retry only after the user confirms
             if self.me:
                 it.participants = [self.me]
+            if prepare:
+                prepare(it)   # e.g. Uber: payment "Uber Business Account", applied once Perk has read it
             self.items.append(it)
             self.store.save_item(it)
             known.add(h)
             added += 1
-        self._refresh_table(keep_row=len(self.items) - 1 if added else None)
-        msg = f"Imported {added} receipt(s)."
+        if source:   # arrived in the background: don't move the selection away from what the user is editing
+            cur = self.table.currentIndex().row()
+            self._refresh_table(keep_row=cur if cur >= 0 else None)
+        else:
+            self._refresh_table(keep_row=len(self.items) - 1 if added else None)
+        msg = f"Imported {added} receipt(s)" + (f" from {source}." if source else ".")
+        if source and not added:
+            return 0
         if dup_local:
             msg += f" Skipped {dup_local} already in the list."
         if dup_perk:
             msg += f" {len(dup_perk)} were sent to Perk before and won't be sent again."
         self.status.showMessage(msg, 8000)
+        return added
+
+    def _from_phone_unsent(self, it: ExpenseItem) -> bool:
+        """A phone receipt (in the synced Dropbox folder) that hasn't gone to Perk yet."""
+        return (not it.stage.in_perk and not it.perk_expense_id
+                and phone_inbox.is_inside(it.path, self.phone_folder))
 
     def remove_selected(self) -> None:
         targets = self.target_items()
         if not targets:
             return
         in_perk = [t for t in targets if t.stage.in_perk]
+        phone = [t for t in targets if self._from_phone_unsent(t)]
         text = f"Remove {len(targets)} receipt(s) from this list?"
+        if phone:
+            text = (f"Delete {len(targets)} receipt(s)?\n\n{len(phone)} came from your phone and haven't been sent "
+                    "to Perk: they are deleted from Dropbox and disappear from the phone app too. "
+                    "This can't be undone.")
         if in_perk:
             text += f"\n\n{len(in_perk)} already exist as drafts in Perk. They stay in Perk; delete them there if needed."
-        if QMessageBox.question(self, "Remove receipts", text) != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, "Delete receipts" if phone else "Remove receipts", text) != QMessageBox.StandardButton.Yes:
             return
+        failed = []
         for t in targets:
+            if t in phone:
+                try:
+                    os.remove(t.path)   # Dropbox syncs the deletion; the phone drops it on its next check
+                except FileNotFoundError:
+                    pass
+                except OSError as e:
+                    failed.append(f"{os.path.basename(t.path)}: {e.strerror or e}")
+                    continue
             self.items.remove(t)
             self.store.delete_item(t.id)
         self._refresh_table()
         self._select(-1)
+        if failed:
+            QMessageBox.warning(self, "Delete receipts", "Couldn't delete:\n" + "\n".join(failed))
+
+    def _drop_deleted_phone_receipts(self) -> None:
+        """Receipts deleted on the phone (gone from the Dropbox folder) leave the list too, if unsent."""
+        gone = [it for it in self.items if self._from_phone_unsent(it) and not os.path.exists(it.path)]
+        for it in gone:
+            self.items.remove(it)
+            self.store.delete_item(it.id)
+        if gone:
+            self._refresh_table()
+            self._select(-1)
+            self.status.showMessage(f"{len(gone)} receipt(s) deleted on your phone were removed.", 8000)
 
     # ------------------------------------------------------------------ edits
     def bulk_edit(self) -> None:
@@ -747,5 +872,6 @@ class MainWindow(QMainWindow):
             self.on_sign_out()
 
     def closeEvent(self, e):  # noqa: N802
+        self.uber.stop()
         self.store.save_items(self.items)
         super().closeEvent(e)
