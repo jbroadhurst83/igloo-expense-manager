@@ -375,7 +375,7 @@ class MainWindow(QMainWindow):
         self.form = ExpenseForm(self.cfg, lambda: self.store)
         self.form.changed.connect(self._item_edited)
         self.form.project_picked.connect(self._project_picked)
-        self.form.search_projects.connect(self.search_perk_projects)
+        self.form.search_projects.connect(lambda: self.search_perk_projects(only_current=True))
 
         split = QSplitter(Qt.Orientation.Horizontal)
         split.addWidget(self._panel(left, "Receipts"))
@@ -1084,19 +1084,23 @@ class MainWindow(QMainWindow):
         self._remember_web_option(tf.dimension, oid, name)
         return oid, name
 
-    def search_perk_projects(self) -> None:
+    def search_perk_projects(self, only_current: bool = False) -> None:
         """Search Perk's Project Name list and set the chosen one on the ticked receipts, or the one on screen.
-        With neither, the project is only added to the dropdown."""
+        With neither, the project is only added to the dropdown. From the receipt's own link (only_current),
+        only the receipt being edited changes, whatever is ticked."""
         tf = self.cfg.field("project")
         if not tf:
             return
-        targets = [it for it in self.target_items() if it.stage != Stage.SUBMITTED]
+        pool = ([self.form.item] if self.form.item else []) if only_current else self.target_items()
+        targets = [it for it in pool if it.stage != Stage.SUBMITTED]
         label = ("Add to dropdown" if not targets else "Use this project" if len(targets) == 1
                  else f"Use on {len(targets)} receipts")
         got = self._pick_perk_project(use_label=label)
         if not got:
             return
         oid, name = got
+        # Receipts can leave the list while the search window is open (e.g. deleted from the phone): skip those.
+        targets = [it for it in targets if it in self.items]
         for it in targets:
             it.tags[tf.dimension] = oid
             it.dirty = True

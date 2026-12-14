@@ -528,6 +528,25 @@ def test_search_perk_projects_ticked_receipts_or_dropdown_only(app, tmp_path, mo
     assert [it.tags.get(dim) for it in w.items] == ["p1217", "p1217"]
     assert any("2 receipts" in m for m in _no_modal_info_boxes)
 
+    # The receipt's own "Search Perk" link changes only the receipt being edited, even with others ticked.
+    for it in w.items:
+        it.tags.pop(dim, None)
+    w.table.selectRow(1)
+    w.form.search_projects.emit()
+    assert main_window.PerkSearchDialog.last.use_label == "Use this project"
+    assert [it.tags.get(dim) for it in w.items] == [None, "p1217"]
+
+    # A receipt removed while the search window is open isn't saved back.
+    w.items[1].tags.pop(dim, None)
+    w.set_all_checked(True)
+    gone = w.items[0]
+    real_exec = main_window.PerkSearchDialog.exec
+    monkeypatch.setattr(main_window.PerkSearchDialog, "exec", lambda self: (w.items.remove(gone), real_exec(self))[1])
+    w.search_perk_projects()
+    assert gone.tags.get(dim) is None and w.items[0].tags.get(dim) == "p1217"
+    w.items.insert(0, gone)
+    monkeypatch.setattr(main_window.PerkSearchDialog, "exec", real_exec)
+
     for it in w.items:
         it.tags.pop(dim, None)
     w.set_all_checked(False)
