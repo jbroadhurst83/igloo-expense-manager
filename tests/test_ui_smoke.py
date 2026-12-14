@@ -1,4 +1,5 @@
 """Offscreen UI smoke test: main window builds, imports receipts, loads dropdowns via the worker."""
+from pathlib import Path
 import os
 import time
 
