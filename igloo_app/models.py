@@ -108,6 +108,38 @@ class FormOptions:
         pool = self.tags.get(dimension, []) if kind == "tag" else getattr(self, kind)
         return next((o.name for o in pool if o.id == option_id), "")
 
+    def knows(self, item: "ExpenseItem") -> bool:
+        """True if every category, cost object and tag option the receipt uses is in these lists."""
+        if item.category_id and self.categories and not self.name_of("categories", item.category_id):
+            return False
+        if item.cost_center_id and self.cost_objects and not self.name_of("cost_objects", item.cost_center_id):
+            return False
+        return all(not v or not self.tags.get(d) or self.name_of("tag", v, d) for d, v in item.tags.items())
+
+    def merged(self, other: Optional["FormOptions"]) -> "FormOptions":
+        """Both lists together. Perk offers each expense its own lists (categories depend on the
+        expense), so options loaded from one draft can lack a category Perk gave another."""
+        if not other:
+            return self
+
+        def union(a: list[Option], b: list[Option], sort: bool) -> list[Option]:
+            seen, out = set(), []
+            for o in a + b:
+                if o.id not in seen:
+                    seen.add(o.id)
+                    out.append(o)
+            return sorted(out, key=lambda o: o.name.lower()) if sort else out
+
+        tags = {d: union(self.tags.get(d, []), other.tags.get(d, []), False)
+                for d in list(self.tags) + [d for d in other.tags if d not in self.tags]}
+        return FormOptions(
+            categories=union(self.categories, other.categories, True),
+            cost_objects=union(self.cost_objects, other.cost_objects, True),
+            tags=tags,
+            currencies=list(dict.fromkeys(self.currencies + other.currencies)),
+            loaded_from_expense=self.loaded_from_expense or other.loaded_from_expense,
+        )
+
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
@@ -120,17 +152,6 @@ class FormOptions:
             currencies=list(d.get("currencies", [])),
             loaded_from_expense=d.get("loaded_from_expense", ""),
         )
-
-
-@dataclass
-class Preset:
-    name: str
-    category_id: str = ""
-    cost_center_id: str = ""
-    tags: dict[str, str] = field(default_factory=dict)
-    comment: str = ""
-    participants: list[Participant] = field(default_factory=list)
-    id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
 
 def sha256_file(path: str | Path) -> str:

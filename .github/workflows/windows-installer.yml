@@ -1,0 +1,100 @@
+# Builds the Windows installer (IglooExpenseManager-Setup-<version>.exe).
+#
+# - Every push to main or a claude/* branch, and "Run workflow": tests, builds, checks the
+#   packaged app (--self-test) and replaces the installer on the "Installer preview" pre-release.
+# - Pushing a tag like v1.0.0: the same, published as a normal release for that version.
+#
+# The phone app QR code comes from the repository variable ANDROID_APP_URL
+# (Settings > Secrets and variables > Actions > Variables), or the default link below.
+# It is a public download link, not a secret. No secrets are used or packaged.
+name: Windows installer
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # publish the installer as a release asset
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt -r requirements-web.txt -r packaging/requirements-build.txt
+
+      - name: Tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q
+
+      - name: Icons, QR code and version
+        env:
+          # Repository variable wins; otherwise the Igloo Receipts APK on Jesse's Dropbox (public share link).
+          ANDROID_APP_URL: ${{ vars.ANDROID_APP_URL || 'https://www.dropbox.com/scl/fi/meizpahwrc6e52srdkj73/application-d165f5ae-5b3a-460b-b912-44129f2129db.apk?rlkey=kny3k9xdxibcrco7tr2zzncwt&st=54e15vma&dl=1' }}
+        shell: pwsh
+        run: |
+          python packaging/make_assets.py --android-url "$env:ANDROID_APP_URL"
+          "APP_VERSION=$(Get-Content packaging/build/version.txt)" >> $env:GITHUB_ENV
+
+      - name: Package the app (PyInstaller)
+        run: python -m PyInstaller --noconfirm --clean --distpath packaging/dist --workpath packaging/build/pyinstaller packaging/igloo-expense-manager.spec
+
+      - name: Check the packaged app
+        shell: pwsh
+        run: |
+          $p = Start-Process packaging/dist/IglooExpenseManager/IglooExpenseManager.exe -ArgumentList '--self-test', "$env:RUNNER_TEMP\self-test.txt" -Wait -PassThru
+          Get-Content "$env:RUNNER_TEMP\self-test.txt"
+          if ($p.ExitCode -ne 0) { throw "Self-test failed" }
+
+      - name: Build the installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          $url = "$(Get-Content packaging/build/android-url.txt -Raw)".Trim()   # empty file -> ""
+          & $iscc /Q "/DAppVersion=$env:APP_VERSION" "/DAndroidUrl=$url" packaging/installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+          Get-ChildItem packaging/dist/*.exe | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IglooExpenseManager-Setup-${{ env.APP_VERSION }}
+          path: packaging/dist/IglooExpenseManager-Setup-*.exe
+          retention-days: 30
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem packaging/dist/IglooExpenseManager-Setup-*.exe).FullName
+          if ("${{ github.ref_type }}" -eq "tag") {
+            gh release create "${{ github.ref_name }}" $exe --title "Igloo Expense Manager ${{ github.ref_name }}" --generate-notes
+          } else {
+            $notes = "Latest test build from ${{ github.ref_name }} (${{ github.sha }}). Not a release."
+            gh release view installer-preview *> $null
+            if ($LASTEXITCODE -ne 0) {
+              gh release create installer-preview --prerelease --target "${{ github.sha }}" --title "Installer preview" --notes $notes
+            } else {
+              gh release edit installer-preview --notes $notes
+            }
+            # One installer on the pre-release at a time: remove older ones, then upload this build.
+            gh release view installer-preview --json assets --jq '.assets[].name' | ForEach-Object { gh release delete-asset installer-preview $_ -y }
+            gh release upload installer-preview $exe --clobber
+          }

@@ -35,11 +35,16 @@ class Task(QRunnable):
 class _Relay(QObject):
     """Lives on the UI thread so callbacks always run there (queued delivery)."""
 
-    def __init__(self, task: "Task", on_done, on_failed):
+    def __init__(self, task: "Task", on_done, on_failed, on_progress=None):
         super().__init__()
-        self.task, self.on_done, self.on_failed = task, on_done, on_failed
+        self.task, self.on_done, self.on_failed, self.on_progress = task, on_done, on_failed, on_progress
         task.signals.done.connect(self._done)
         task.signals.failed.connect(self._failed)
+        task.signals.progress.connect(self._progress)
+
+    def _progress(self, value) -> None:
+        if self.on_progress:
+            self.on_progress(value)
 
     def _done(self, result) -> None:
         _live.discard(self)
@@ -55,9 +60,12 @@ class _Relay(QObject):
 _live: set[_Relay] = set()   # keep tasks and their signal objects alive until delivered
 
 
-def run(fn: Callable[..., Any], *args, on_done=None, on_failed=None, **kwargs) -> Task:
+def run(fn: Callable[..., Any], *args, on_done=None, on_failed=None, on_progress=None, **kwargs) -> Task:
+    """With on_progress, fn also gets progress=callable; each call reaches on_progress on the UI thread."""
     t = Task(fn, *args, **kwargs)
+    if on_progress:
+        t.kwargs["progress"] = t.signals.progress.emit
     t.setAutoDelete(False)
-    _live.add(_Relay(t, on_done, on_failed))
+    _live.add(_Relay(t, on_done, on_failed, on_progress))
     QThreadPool.globalInstance().start(t)
     return t

@@ -129,3 +129,76 @@ Read-only probe on the test draft (Edge, persistent profile, Jesse signed in onc
   list (kept in the local database, so it's never re-imported). If Perk still shows a draft, or the file can't be moved,
   the receipt stays in the list with the error.
 - Assumption to confirm live: Perk's numeric status for "In approval" is 2 or above (0 = Draft, 1 = Needs revision).
+
+## Working indicator (2026-12-14)
+
+While Read Receipts, Save to Perk or Submit runs, the totals in the bottom bar are replaced by a spinning ring and
+"Perk is reading your receipts… 2 of 5 · <receipt> · 0:42" (elapsed time ticks every second). The receipt being
+worked on shows a spinner with "Reading… / Saving… / Submitting…", the ones still to do show "Waiting…", and each
+receipt's details appear in the list as soon as Perk finishes it. The cursor shows the busy arrow.
+
+## Fix: "Category is no longer available in Perk" (2026-12-14)
+
+Perk gives each draft its own form options (categories depend on the expense), and the app cached one draft's lists.
+When Perk auto-picked a category for another receipt (e.g. WHSmith) that wasn't in those cached lists, the app
+wrongly blocked Save. Now the dropdowns are the union of every draft's lists: each receipt's lists are loaded after
+Perk reads it, "Refresh Perk dropdowns" and start-up load them for every draft in the list, and Save to Perk asks
+Perk for a draft's lists before calling one of its values unavailable.
+
+## Select all / Deselect all (2026-12-14)
+
+The tick-box column header is a tick box itself: click it to tick every receipt, click again to untick all (it shows a
+dash when only some are ticked). Also Edit › Select all receipts (Ctrl+A) and Deselect all receipts (Ctrl+Shift+A).
+
+## Project Name dropdown: every Perk option (2026-12-14)
+
+Perk returns form options per expense, so one draft's list can miss project codes. "Refresh Perk dropdowns" (and
+start-up) now joins the lists of the drafts in the app, a recent draft and the 10 most recent expenses. The receipt's
+Project Name dropdown is sorted A-Z and searchable, and its tooltip shows how many came from Perk. If Perk's tool
+declares a limit argument, the app asks for its maximum; the log records which arguments the tool takes and how many
+options each list returned (Tools › Connection diagnostics shows the totals).
+
+## Full Project Name list from the Perk web form (2026-12-14)
+
+Jesse's Perk web form lists many more Project Names (IGV1211 RMIT, IGV1216 Shell…) than the MCP form options return.
+New read-only web step (`igloo_perk/web_tags.py`, same Edge profile as participants): opens one draft, opens the
+"Project Name" dropdown, scrolls it to the end, reads every option, and takes each option's id from the JSON the page
+loaded. Never selects an option or clicks Save/Submit/Delete. Run from the link under the receipt's Project Name
+("Missing a project? Load Perk's full list") or Tools › Load all Perk project names. The list is saved and added to
+Perk's MCP lists on every refresh. Safety: if any name has a different id in the web data than in Perk's MCP list,
+the web list is not used (ids must be the ones the expense tools accept).
+
+## Messages pop up (2026-12-14)
+
+Messages that answer something the user did (nothing to send, save first, results, imports, saved locally…) now
+appear as a box in the middle of the window. Background events (phone/Uber arrivals) and progress stay in the bar.
+
+## Project Name: search Perk instead of loading the whole list (2026-12-14)
+
+Jesse tried the full-list loader: it found more, but Perk's web list keeps loading and refreshing, so scrolling it
+isn't reliable. Perk's own dropdown search does find any project. So the app now searches the same way: the link under
+a receipt's Project Name ("Can't find the project? Search Perk") or Tools › Search Perk projects opens a search window.
+It uses Perk's MCP search if the form options tool ever declares a search argument, else types the keyword into Perk's
+Project Name dropdown on one draft (hidden Edge window; visible only if Perk wants a sign-in), reads the matches and
+their ids from the page's JSON, and presses Escape. The pick is set on the receipt and kept in the dropdown. Safety:
+results whose ids differ from Perk's MCP ids for the same name are refused.
+
+## Search Perk from the Projects window (Dec 14)
+- Projects window: "Can't find the project? Search Perk by project number" under Perk Project Name. The search starts from the number in the project's name (IGV-1216 Shell → 1216). The pick goes into the dropdown; Save project keeps it.
+- When a project's Perk project changes, its receipts that aren't submitted get it too, unless one was set by hand.
+- Search window prompts for the project number (works better in Perk); a name search with several or no hits suggests the number.
+
+## Presets removed (Dec 14)
+- Jesse: not needed, Projects cover it. Button, Tools menu entry, dialog, model and store table code removed. Old databases keep an unused presets table.
+
+## Phone receipts folder setting removed (Dec 14)
+- Jesse: not needed. The app always finds Dropbox › Apps › Igloo Receipts through Dropbox's info.json. If it can't, a pop-up at start says why (no Dropbox, or the folder hasn't synced yet) and the app keeps looking.
+
+## Submit button green (Dec 14)
+- Jesse: Submit for approval gets its own colour. Green (#1e7d45, the tick colour) marks the final step; Read Receipts and Save to Perk stay blue. Confirmation prompt unchanged.
+
+## Open receipts folder (Dec 14)
+- File › Open receipts folder: lists the folders receipts are filed under (phone folder first, then import folders by receipt count), plus the selected receipt's own folder. Opens in Explorer. Project and Submitted subfolders are inside.
+
+## Save locally removed (Dec 14)
+- Jesse: not needed. Every form edit is saved to the per-user database as it happens (form.changed -> store.save_item), and everything is saved again on close; test covers it.

@@ -16,6 +16,8 @@ from urllib.parse import urlparse
 from .config import app_data_dir
 
 LOGIN_WAIT_SECONDS = 300
+# One Perk browser at a time: every web step shares the same persistent Edge profile, which Chromium locks.
+PROFILE_LOCK = __import__("threading").Lock()
 
 
 def browser_profile_dir() -> Path:

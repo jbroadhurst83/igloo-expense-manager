@@ -140,6 +140,7 @@ class ParticipantsEditor(QWidget):
 class ExpenseForm(QScrollArea):
     changed = Signal(object)   # ExpenseItem
     project_picked = Signal(object, str)   # ExpenseItem, project id ("" = none)
+    search_projects = Signal()             # "Can't find a project? Search Perk"
 
     def __init__(self, cfg: CompanyConfig, store_getter):
         super().__init__()
@@ -221,6 +222,11 @@ class ExpenseForm(QScrollArea):
             self.tag_combos[tf.dimension] = cb
             form.addRow(lab(tf.label + ("*" if tf.required else "")), cb)
             cb.currentIndexChanged.connect(self._edited)
+            if tf.key == "project":
+                more = QLabel("<a href='#'>Can't find the project? Search Perk by project number</a>", objectName="Help")
+                more.setToolTip("Searches Perk's full Project Name list, like typing in Perk's own dropdown.")
+                more.linkActivated.connect(lambda _l: self.search_projects.emit())
+                form.addRow("", more)
         form.addRow(lab("Comments*"), self.comment)
         outer.addLayout(form)
 
@@ -314,8 +320,12 @@ class ExpenseForm(QScrollArea):
         self.tax.setText(f"{item.tax:.2f}" if item.tax is not None else "None found on the receipt")
         fill_combo(self.category, fo.categories, item.category_id)
         fill_combo(self.cost, fo.cost_objects, item.cost_center_id)
-        for dim, cb in self.tag_combos.items():
-            fill_combo(cb, fo.tags.get(dim, []), item.tags.get(dim, ""), "Add…")
+        for tf in self.cfg.tag_fields:
+            cb, opts = self.tag_combos[tf.dimension], fo.tags.get(tf.dimension, [])
+            if tf.key == "project":   # a long list of codes: alphabetical, type to search
+                opts = sorted(opts, key=lambda o: o.name.lower())
+                cb.setToolTip(f"{tf.help}\n{len(opts)} projects from Perk. Type to search." if opts else tf.help)
+            fill_combo(cb, opts, item.tags.get(tf.dimension, ""), "Add…")
         self.comment.setPlainText(item.comment)
         self.participants.set_people(item.participants)
         self.warn.setText("\n".join(item.perk_warnings + ([item.last_error] if item.last_error else [])))

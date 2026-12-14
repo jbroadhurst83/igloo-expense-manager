@@ -6,29 +6,33 @@ import os
 from collections import defaultdict
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QFileSystemWatcher, QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QFont, QFontMetrics, QPainter, QPen, QStandardItem, QStandardItemModel
+from PySide6.QtCore import QEvent, QFileSystemWatcher, QPointF, QRect, QRectF, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QFontMetrics, QPainter, QPen, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
+    QAbstractItemView, QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
     QMessageBox, QPushButton, QSizePolicy, QSplitter, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableView, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from igloo_perk.config import logs_dir
 
 from ..company import CompanyConfig
-from ..models import ExpenseItem, FormOptions, Participant, Stage, sha256_file
+from ..models import ExpenseItem, FormOptions, Option, Participant, Stage, sha256_file
 from ..service import RECEIPT_TYPES, PerkService
 from .. import phone_inbox, projects, uber_mail
 from ..store import UNCONFIRMED, Store
 from ..validation import validate
 from ..workflow import DuplicateReceipt, Workflow
 from . import theme, worker
-from .dialogs import FieldPicker, PresetsDialog, apply_values, preset_values, stale_preset_values
+from .dialogs import FieldPicker, apply_values
 from .form import ExpenseForm
 from .preview import ReceiptPreview
 from .projects_dialog import MOVE_KEY, ProjectsDialog
+from .perk_search import PerkSearchDialog, project_number
+from .spinner import FRAME_MS, BusyBar, paint_spinner
 from .uber_dialog import UberDialog
 from .uber_inbox import UberInbox
+
+NO_PHONE_REMINDER_KEY = "no_phone_app_reminder"   # user said they don't use the Android app
 
 log = logging.getLogger(__name__)
 
@@ -45,8 +49,17 @@ STAGE_TEXT = {
     Stage.ERROR: "Error",
 }
 COLS = ["", "Receipt", "Amount", "Project", "Status"]
+RECENT_FOR_OPTIONS = 10   # recent Perk expenses whose dropdown lists are joined on refresh
 SUBTITLE = Qt.ItemDataRole.UserRole + 1
 SAVED = Qt.ItemDataRole.UserRole + 2   # status cell: Perk confirmed the latest details -> green tick
+BUSY = Qt.ItemDataRole.UserRole + 3    # status cell: "active" (Perk working on it now) or "queued"
+
+# Perk actions: what the bottom bar says while they run, and what the receipt being worked on shows.
+BUSY_TEXT = {
+    "Read Receipts": ("Perk is reading your receipts", "Reading…"),
+    "Save to Perk": ("Saving to Perk", "Saving…"),
+    "Submit": ("Submitting to Perk", "Submitting…"),
+}
 
 
 def is_saved(it: ExpenseItem) -> bool:
@@ -58,6 +71,56 @@ def hidden_from_list(it: ExpenseItem) -> bool:
     """Submitted receipts leave the main list (their file is in the Submitted folder). One whose
     file couldn't be moved stays, with the error, so it isn't lost track of."""
     return it.stage == Stage.SUBMITTED and not it.last_error
+
+
+def draw_tick_box(painter, center, state: str, hover: bool = False, n: int = 18) -> None:
+    """Our tick box: state is "on", "off" or "some" (a dash: only some receipts ticked)."""
+    box = QRectF(center.x() - n / 2 + 1, center.y() - n / 2 + 1, n - 1, n - 1)
+    filled = state in ("on", "some")
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QPen(QColor(theme.BLUE if filled or hover else "#aab2bb"), 1.5))
+    painter.setBrush(QColor(theme.BLUE if filled else "white"))
+    painter.drawRoundedRect(box, 4, 4)
+    pen = QPen(QColor("white"), 2)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    x, y = box.left(), box.top()
+    if state == "on":
+        painter.drawPolyline([QPointF(x + n * 0.26, y + n * 0.52), QPointF(x + n * 0.43, y + n * 0.68),
+                              QPointF(x + n * 0.74, y + n * 0.34)])
+    elif state == "some":
+        painter.drawLine(QPointF(x + n * 0.27, y + n * 0.5), QPointF(x + n * 0.71, y + n * 0.5))
+    painter.restore()
+
+
+class TickHeader(QHeaderView):
+    """Column header whose first section is a 'tick all / untick all' box."""
+
+    def __init__(self, on_toggle, parent=None):
+        super().__init__(Qt.Orientation.Horizontal, parent)
+        self.state = "off"
+        self._on_toggle = on_toggle
+        self.setSectionsClickable(True)
+        self.sectionClicked.connect(lambda i: i == 0 and self._on_toggle())
+        self.setToolTip("")
+
+    def set_state(self, state: str) -> None:
+        if state != self.state:
+            self.state = state
+            self.viewport().update()
+
+    def paintSection(self, painter, rect, logical):  # noqa: N802
+        super().paintSection(painter, rect, logical)
+        if logical == 0:
+            draw_tick_box(painter, rect.center(), self.state)
+
+    def event(self, e):
+        if e.type() == QEvent.Type.ToolTip:
+            on_box = self.logicalIndexAt(e.pos()) == 0
+            self.setToolTip(("Untick all" if self.state == "on" else "Tick all") if on_box else "")
+        return super().event(e)
 
 
 class TickCell(QStyledItemDelegate):
@@ -73,22 +136,7 @@ class TickCell(QStyledItemDelegate):
         on = index.data(Qt.ItemDataRole.CheckStateRole) == Qt.CheckState.Checked.value or \
             index.data(Qt.ItemDataRole.CheckStateRole) == Qt.CheckState.Checked
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
-        n = self.SIZE
-        box = QRectF(option.rect.center().x() - n / 2 + 1, option.rect.center().y() - n / 2 + 1, n - 1, n - 1)
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(QColor(theme.BLUE if on or hover else "#aab2bb"), 1.5))
-        painter.setBrush(QColor(theme.BLUE if on else "white"))
-        painter.drawRoundedRect(box, 4, 4)
-        if on:
-            pen = QPen(QColor("white"), 2)
-            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-            painter.setPen(pen)
-            x, y = box.left(), box.top()
-            painter.drawPolyline([QPointF(x + n * 0.26, y + n * 0.52), QPointF(x + n * 0.43, y + n * 0.68),
-                                  QPointF(x + n * 0.74, y + n * 0.34)])
-        painter.restore()
+        draw_tick_box(painter, option.rect.center(), "on" if on else "off", hover, self.SIZE)
 
     def editorEvent(self, event, model, option, index):
         if event.type() == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton \
@@ -139,6 +187,20 @@ class StatusCell(QStyledItemDelegate):
     """Status text, or a green tick once Perk has saved the receipt's details."""
 
     def paint(self, painter, option, index):
+        if index.data(BUSY) == "active":   # spinning ring + "Reading…"
+            opt = QStyleOptionViewItem(option)
+            self.initStyleOption(opt, index)
+            text = opt.text
+            opt.text = ""
+            opt.widget.style().drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+            r = option.rect
+            n = 16
+            paint_spinner(painter, QRectF(r.left() + 8, r.center().y() - n / 2 + 1, n, n), width=2.2)
+            painter.save()
+            painter.setPen(QColor(theme.BLUE))
+            painter.drawText(r.adjusted(8 + n + 6, 0, -4, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
+            painter.restore()
+            return
         if not index.data(SAVED):
             return super().paint(painter, option, index)
         opt = QStyleOptionViewItem(option)
@@ -164,6 +226,8 @@ class StatusCell(QStyledItemDelegate):
 
     def sizeHint(self, option, index):
         sh = super().sizeHint(option, index)
+        if index.data(BUSY) == "active":
+            sh.setWidth(sh.width() + 30)
         if index.data(SAVED):
             sh.setWidth(max(sh.width(), 44))
         return sh
@@ -177,25 +241,9 @@ def short_date(iso: str) -> str:
         return ""
 
 
-def usable_preset_values(p, fo: FormOptions | None) -> dict:
-    """Preset values minus any that Perk no longer offers."""
-    vals = preset_values(p)
-    if not fo:
-        return vals
-    if "category" in vals and fo.categories and not fo.name_of("categories", vals["category"]):
-        vals.pop("category")
-    if "cost" in vals and fo.cost_objects and not fo.name_of("cost_objects", vals["cost"]):
-        vals.pop("cost")
-    for k in [k for k in vals if k.startswith("tag:")]:
-        d = k[4:]
-        if fo.tags.get(d) and not fo.name_of("tag", vals[k], d):
-            vals.pop(k)
-    return vals
-
-
 class MainWindow(QMainWindow):
     def __init__(self, service: PerkService, store: Store, cfg: CompanyConfig, me: Participant,
-                 user_label: str, on_sign_out, participants_writer=None):
+                 user_label: str, on_sign_out, participants_writer=None, tag_searcher=None):
         super().__init__()
         self.svc, self.store, self.cfg, self.me = service, store, cfg, me
         self.on_sign_out = on_sign_out
@@ -203,9 +251,12 @@ class MainWindow(QMainWindow):
         loaded = store.load_items()
         self.items: list[ExpenseItem] = [it for it in loaded if not hidden_from_list(it)]
         self.submitted: list[ExpenseItem] = [it for it in loaded if hidden_from_list(it)]   # kept, not shown
-        self.fo: FormOptions | None = store.cached_form_options()
+        self.tag_searcher = tag_searcher   # Perk's dropdown search on the web form (read-only)
+        self.fo: FormOptions | None = self._with_web_tags(store.cached_form_options())
         self.projects = store.load_projects()
         self.busy = False
+        self._progress: dict[str, str] = {}   # item id -> "active" / "queued" while a Perk action runs
+        self._busy_label = ""
         self.setWindowTitle("Igloo Expense Manager")
         self.resize(1440, 880)
         self.setAcceptDrops(True)
@@ -225,18 +276,37 @@ class MainWindow(QMainWindow):
         mb = self.menuBar()
         f = mb.addMenu("&File")
         for text, fn in (("Import a Receipt…", self.import_files), ("Add Folder…", self.import_folder),
-                         ("Upload history", self.show_history), ("Quit", self.close)):
+                         ("Upload history", self.show_history)):
             a = QAction(text, self)
             a.triggered.connect(fn)
             f.addAction(a)
+        # Where receipts are filed: <folder>/<project>/ and <folder>/<project>/Submitted/.
+        self.folders_menu = f.addMenu("Open receipts folder")
+        self.folders_menu.aboutToShow.connect(self._fill_folders_menu)
+        f.addSeparator()
+        a = QAction("Quit", self)
+        a.triggered.connect(self.close)
+        f.addAction(a)
+        e = mb.addMenu("&Edit")
+        for text, fn, keys in (("Select all receipts", self.select_all, "Ctrl+A"),
+                               ("Deselect all receipts", self.deselect_all, "Ctrl+Shift+A")):
+            a = QAction(text, self)
+            a.setShortcut(keys)
+            a.triggered.connect(fn)
+            e.addAction(a)
         t = mb.addMenu("&Tools")
-        for text, fn in (("Projects (travel dates)…", self.edit_projects), ("Phone receipts folder…", self.choose_phone_folder),
+        for text, fn in (("Projects (travel dates)…", self.edit_projects),
                          ("Uber receipts…", self.uber_settings),
-                         ("Presets…", self.presets), ("Refresh Perk dropdowns", self.refresh_options),
+                         ("Refresh Perk dropdowns", lambda: self.refresh_options(manual=True)),
+                         ("Search Perk projects…", self.search_perk_projects),
                          ("Connection diagnostics", self.diagnostics)):
             a = QAction(text, self)
             a.triggered.connect(fn)
             t.addAction(a)
+        h = mb.addMenu("&Help")
+        a = QAction("Get the phone app…", self)
+        a.triggered.connect(self.show_phone_app)
+        h.addAction(a)
         acct = mb.addMenu(user_label)
         a = QAction("Sign out / switch account", self)
         a.triggered.connect(self.sign_out)
@@ -270,6 +340,7 @@ class MainWindow(QMainWindow):
         self.model = QStandardItemModel(0, len(COLS))
         self.model.setHorizontalHeaderLabels(COLS)
         self.table = QTableView()
+        self.table.setHorizontalHeader(TickHeader(self.toggle_all, self.table))
         self.table.setModel(self.model)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -304,6 +375,7 @@ class MainWindow(QMainWindow):
         self.form = ExpenseForm(self.cfg, lambda: self.store)
         self.form.changed.connect(self._item_edited)
         self.form.project_picked.connect(self._project_picked)
+        self.form.search_projects.connect(self.search_perk_projects)
 
         split = QSplitter(Qt.Orientation.Horizontal)
         split.addWidget(self._panel(left, "Receipts"))
@@ -327,24 +399,25 @@ class MainWindow(QMainWindow):
         self.summary.setMinimumWidth(0)   # long totals mustn't force the window wider than the screen
         self.summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         bl.addWidget(self.summary, 1)
+        self.busybar = BusyBar()   # replaces the totals while Perk is working
+        bl.addWidget(self.busybar, 1)
+        self._row_anim = QTimer(self)   # turns the spinner in the receipt being worked on
+        self._row_anim.setInterval(FRAME_MS)
+        self._row_anim.timeout.connect(self.table.viewport().update)
         self.b_bulk = QPushButton("Bulk edit…")
         self.b_bulk.clicked.connect(self.bulk_edit)
         self.b_projects = QPushButton("Projects…")
         self.b_projects.setToolTip("Your trips: name and travel dates. Receipts in those dates are assigned automatically.")
         self.b_projects.clicked.connect(self.edit_projects)
-        self.b_preset = QPushButton("Presets…")
-        self.b_preset.clicked.connect(self.presets)
-        self.b_save_local = QPushButton("Save locally")
-        self.b_save_local.clicked.connect(self.save_local)
         self.b_read = QPushButton("Read Receipts", objectName="Primary")
         self.b_read.setToolTip("Upload receipts. Perk creates a draft for each and reads the details.")
         self.b_read.clicked.connect(self.send_to_perk)
         self.b_save = QPushButton("Save to Perk", objectName="Primary")
         self.b_save.setToolTip("Save your reviewed fields and participants to the Perk drafts.")
         self.b_save.clicked.connect(self.save_to_perk)
-        self.b_submit = QPushButton("Submit for approval…")
+        self.b_submit = QPushButton("Submit for approval…", objectName="Submit")   # green: the final step
         self.b_submit.clicked.connect(self.submit)
-        for b in (self.b_projects, self.b_bulk, self.b_preset, self.b_save_local, self.b_read, self.b_save, self.b_submit):
+        for b in (self.b_projects, self.b_bulk, self.b_read, self.b_save, self.b_submit):
             bl.addWidget(b)
 
         # Brand bar: Igloo mark + product name, signed-in user on the right.
@@ -402,6 +475,13 @@ class MainWindow(QMainWindow):
 
     def _status_cell(self, it: ExpenseItem, errs: list[str] | None = None) -> QStandardItem:
         """Draft / green tick / other stage text, coloured, with the details in the tooltip."""
+        busy = self._progress.get(it.id)
+        if busy:   # Perk is working on it (or it's next in line)
+            st = QStandardItem(BUSY_TEXT.get(self._busy_label, ("", "Working…"))[1] if busy == "active" else "Waiting…")
+            st.setData(busy, BUSY)
+            st.setForeground(QColor(theme.BLUE if busy == "active" else theme.MUTED))
+            st.setToolTip("Perk is working on this receipt" if busy == "active" else "Waiting its turn")
+            return st
         if errs is None:
             errs = validate(it, self.fo, self.cfg) if it.stage.in_perk else []
         saved = is_saved(it)
@@ -441,6 +521,27 @@ class MainWindow(QMainWindow):
         if not getattr(self, "_filling", False):
             self._update_summary()
 
+    def set_all_checked(self, on: bool) -> None:
+        """Tick (or untick) every receipt in the list."""
+        if self.busy:
+            return
+        self._filling = True   # one summary update at the end, not one per row
+        state = Qt.CheckState.Checked if on else Qt.CheckState.Unchecked
+        for r in range(self.model.rowCount()):
+            self.model.item(r, 0).setCheckState(state)
+        self._filling = False
+        self._update_summary()
+
+    def select_all(self) -> None:
+        self.set_all_checked(True)
+
+    def deselect_all(self) -> None:
+        self.set_all_checked(False)
+
+    def toggle_all(self) -> None:
+        """Header tick box: tick all, or untick all once every receipt is ticked."""
+        self.set_all_checked(self.table.horizontalHeader().state != "on")
+
     def checked_items(self) -> list[ExpenseItem]:
         ids = {self.model.item(r, 0).data(Qt.ItemDataRole.UserRole) for r in range(self.model.rowCount())
                if self.model.item(r, 0).checkState() == Qt.CheckState.Checked}
@@ -461,6 +562,14 @@ class MainWindow(QMainWindow):
 
     def _item_edited(self, it: ExpenseItem) -> None:
         self.store.save_item(it)
+        self._update_cells(it)
+        self._update_status(it)   # an edit after saving turns the green tick back into Draft
+        self._update_summary()
+
+    def _update_cells(self, it: ExpenseItem) -> None:
+        """Redraw one receipt's merchant / file name and amount / date cells in place."""
+        if it not in self.items:
+            return
         r = self.items.index(it)
         cell = self._receipt_cell(it)
         self.model.item(r, 1).setText(cell.text())
@@ -468,13 +577,22 @@ class MainWindow(QMainWindow):
         cell = self._amount_cell(it)
         self.model.item(r, 2).setText(cell.text())
         self.model.item(r, 2).setData(cell.data(SUBTITLE), SUBTITLE)
-        st = self._status_cell(it)   # an edit after saving turns the green tick back into Draft
+
+    def _update_status(self, it: ExpenseItem) -> None:
+        """Redraw one receipt's status cell in place."""
+        if it not in self.items:
+            return
+        r = self.items.index(it)
         cur = self.model.item(r, 4)
+        if cur is None:
+            return
+        st = self._status_cell(it)
         cur.setText(st.text())
         cur.setData(st.data(SAVED), SAVED)
+        cur.setData(st.data(BUSY), BUSY)
         cur.setToolTip(st.toolTip())
         cur.setForeground(st.foreground())
-        self._update_summary()
+        self.table.resizeColumnToContents(4)
 
     def _update_summary(self) -> None:
         totals = defaultdict(float)
@@ -488,6 +606,9 @@ class MainWindow(QMainWindow):
                 attention += 1
         money = "   ".join(f"{c} {v:,.2f}" for c, v in sorted(totals.items())) or "—"
         n_checked = len(self.checked_items())
+        hdr = self.table.horizontalHeader()
+        if isinstance(hdr, TickHeader):
+            hdr.set_state("off" if not n_checked else ("on" if n_checked == len(self.items) else "some"))
         self.summary.setText(
             f"<b>{len(self.items)}</b> receipts · {n_checked} ticked · totals: {money} · "
             f"<span style='color:{theme.OK}'>{ok} valid</span> · "
@@ -512,6 +633,41 @@ class MainWindow(QMainWindow):
         if d:
             self.add_paths([d])
 
+    # ------------------------------------------------------------------ receipts folders
+    def receipt_folders(self) -> list[Path]:
+        """Folders receipts are filed under (project and Submitted subfolders live inside):
+        the phone folder first, then the rest by how many receipts each holds."""
+        count: dict[Path, int] = {}
+        for it in self.items + self.submitted:
+            base = Path(it.base_dir or os.path.dirname(it.path))
+            if base.is_dir():
+                count[base] = count.get(base, 0) + 1
+        out = sorted(count, key=lambda b: (-count[b], str(b).lower()))
+        if self.phone_folder and self.phone_folder.is_dir():
+            out = [self.phone_folder] + [b for b in out if b != self.phone_folder]
+        return out
+
+    def _fill_folders_menu(self) -> None:
+        m = self.folders_menu
+        m.clear()
+        folders = self.receipt_folders()
+        for d in folders:
+            label = f"Phone receipts ({d})" if d == self.phone_folder else str(d)
+            a = m.addAction(label)
+            a.triggered.connect(lambda _c=False, d=d: self.open_folder(d))
+        if not folders:
+            a = m.addAction("No receipts yet")
+            a.setEnabled(False)
+        cur = self.form.item
+        if cur and os.path.isdir(os.path.dirname(cur.path)):
+            m.addSeparator()
+            a = m.addAction("Folder of the selected receipt")
+            a.triggered.connect(lambda _c=False, d=Path(os.path.dirname(cur.path)): self.open_folder(d))
+
+    def open_folder(self, folder: Path) -> None:
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+            self.notify(f"Couldn't open {folder}.", "Open receipts folder")
+
     # ------------------------------------------------------------------ phone receipts (Dropbox)
     def _init_phone_inbox(self) -> None:
         self.phone_folder: Path | None = None
@@ -525,12 +681,12 @@ class MainWindow(QMainWindow):
         self._phone_timer.start()
         self._find_phone_folder()
         QTimer.singleShot(0, self.check_phone_folder)
+        QTimer.singleShot(1500, self._say_if_no_phone_folder)
 
     def _find_phone_folder(self) -> None:
-        """Saved folder, else Dropbox\\Apps\\Igloo Receipts. Re-run while missing: it appears after the
-        phone's first upload syncs, and a saved folder can be offline for a while."""
-        saved = self.store.get(phone_inbox.PREF_FOLDER)
-        found = Path(saved) if saved and Path(saved).is_dir() else (None if saved else phone_inbox.default_folder())
+        """Dropbox\\Apps\\Igloo Receipts, found through Dropbox's own settings. Re-run while missing:
+        it appears after the phone's first upload syncs, and can be offline for a while."""
+        found = phone_inbox.default_folder()
         if found != self.phone_folder:
             self.phone_folder = found
             self._watch_phone_folder()
@@ -541,17 +697,33 @@ class MainWindow(QMainWindow):
         if self.phone_folder:
             self._phone_watch.addPath(str(self.phone_folder))
 
-    def choose_phone_folder(self) -> None:
-        start = self.phone_folder or (phone_inbox.dropbox_roots() or [Path.home()])[0]
-        d = QFileDialog.getExistingDirectory(
-            self, "Folder the Igloo Receipts phone app saves to (Dropbox › Apps › Igloo Receipts)", str(start))
-        if not d:
+    def _say_if_no_phone_folder(self) -> None:
+        """Once per start: say plainly why phone receipts won't arrive (the app keeps looking)."""
+        if self.phone_folder or self.store.get(NO_PHONE_REMINDER_KEY):
             return
-        self.phone_folder = Path(d)
-        self.store.put(phone_inbox.PREF_FOLDER, d)
-        self._watch_phone_folder()
-        self.check_phone_folder()
-        self.status.showMessage(f"Watching {d} for receipts from your phone.", 8000)
+        if not phone_inbox.dropbox_roots():
+            text = ("Receipts from the Igloo Receipts phone app can't come in yet: Dropbox isn't set up on "
+                    "this computer.\n\nInstall the Dropbox desktop app and sign in with the same Dropbox "
+                    "account as the phone app. Receipts then appear here automatically.")
+        else:
+            text = (f"Receipts from the Igloo Receipts phone app can't come in yet: Dropbox › Apps › "
+                    f"{phone_inbox.DEFAULT_APP_NAME} isn't on this computer.\n\nIt appears once the phone app "
+                    "has uploaded its first receipt and Dropbox has synced. Check the phone app is signed in to "
+                    "the same Dropbox account as this computer. The app keeps looking and picks receipts up "
+                    "automatically.")
+        if self._phone_notice(text):
+            self.store.put(NO_PHONE_REMINDER_KEY, True)
+
+    def _phone_notice(self, text: str) -> bool:
+        """The pop-up above. True if the user said they don't use the Android app (iPhone users add a folder)."""
+        self.status.clearMessage()
+        box = QMessageBox(QMessageBox.Icon.Information, "Phone receipts",
+                          text + "\n\nOn an iPhone? There's no iPhone app yet: use File › Add Folder for a folder "
+                          "your photos sync to.", parent=self)
+        box.addButton(QMessageBox.StandardButton.Ok)
+        stop = box.addButton("I don't use the Android app", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        return box.clickedButton() is stop
 
     def check_phone_folder(self) -> None:
         if not self.phone_folder or not self.phone_folder.is_dir():
@@ -577,8 +749,34 @@ class MainWindow(QMainWindow):
         self.uber = UberInbox(
             self.store, self.cfg.uber, self.store.path.parent / "uber-receipts", self.add_paths,
             lambda msg: self.status.showMessage(msg, 10000),
-            lambda: {it.source_key for it in self.items + self.submitted if it.source_key}, self)
+            lambda: {it.source_key for it in self.items + self.submitted if it.source_key}, self,
+            base_dir=self._uber_base)
         self.uber.start()
+        self._rehome_uber_receipts()
+
+    def _uber_base(self) -> Path | None:
+        """Where Uber receipts get their project folders: next to the phone receipts (Dropbox › Apps ›
+        Igloo Receipts › <project>), or else the Dropbox folder the Uber emails arrive in."""
+        if self.phone_folder and self.phone_folder.is_dir():
+            return self.phone_folder
+        if self.uber.folder and self.uber.folder.is_dir():
+            return self.uber.folder
+        return None
+
+    def _rehome_uber_receipts(self) -> None:
+        """Uber receipts imported before they had a project base (their PDFs sat in the app's own data
+        folder) move to the shared one, and into their project's folder if they already have a project."""
+        base = self._uber_base()
+        if not base:
+            return
+        for it in self.items:
+            if not it.source_key or it.stage == Stage.SUBMITTED or not phone_inbox.is_inside(it.path, self.uber.out_dir):
+                continue
+            it.base_dir = str(base)
+            p = next((x for x in self.projects if x.id == it.project_id), None)
+            if p:
+                self._file_into(it, p)
+            self.store.save_item(it)
 
     def uber_settings(self) -> None:
         UberDialog(self.uber, self).exec()
@@ -643,12 +841,15 @@ class MainWindow(QMainWindow):
             msg += f" Skipped {dup_local} already in the list."
         if dup_perk:
             msg += f" {len(dup_perk)} were sent to Perk before and won't be sent again."
-        self.status.showMessage(msg, 8000)
+        if source:   # background arrivals stay in the bar; your own imports get a message
+            self.status.showMessage(msg, 8000)
+        else:
+            self.notify(msg)
         return added
 
     def _from_phone_unsent(self, it: ExpenseItem) -> bool:
         """A phone receipt (in the synced Dropbox folder) that hasn't gone to Perk yet."""
-        return (not it.stage.in_perk and not it.perk_expense_id
+        return (not it.stage.in_perk and not it.perk_expense_id and not it.source_key
                 and phone_inbox.is_inside(it.path, self.phone_folder))
 
     def remove_selected(self) -> None:
@@ -668,6 +869,11 @@ class MainWindow(QMainWindow):
             return
         failed = []
         for t in targets:
+            if t.source_key and not t.stage.in_perk and not t.perk_expense_id:
+                try:   # a PDF the app made from an Uber email (the email stays in Outlook)
+                    os.remove(t.path)
+                except OSError:
+                    pass
             if t in phone:
                 try:
                     os.remove(t.path)   # Dropbox syncs the deletion; the phone drops it on its next check
@@ -708,21 +914,6 @@ class MainWindow(QMainWindow):
             self._refresh_table(self.table.currentIndex().row())
             self.form.load(self.form.item)
 
-    def presets(self) -> None:
-        dlg = PresetsDialog(self.cfg, self.fo, self.store)
-        if dlg.exec() and dlg.applied:
-            targets = [t for t in self.target_items() if t.stage != Stage.SUBMITTED]
-            stale = stale_preset_values(dlg.applied, self.fo)
-            if stale:
-                QMessageBox.warning(self, "Preset out of date",
-                                    "This preset uses values Perk no longer offers: " + ", ".join(stale) +
-                                    ". Those fields were skipped; edit the preset to fix them.")
-            vals = usable_preset_values(dlg.applied, self.fo)
-            apply_values(targets, vals)
-            self.store.save_items(targets)
-            self._refresh_table(self.table.currentIndex().row())
-            self.form.load(self.form.item)
-
     # ------------------------------------------------------------------ projects
     def _moving(self) -> bool:
         return bool(self.store.get(MOVE_KEY, True))
@@ -751,14 +942,33 @@ class MainWindow(QMainWindow):
         self._select(self.items.index(it))
 
     def edit_projects(self) -> None:
-        ProjectsDialog(self.cfg, self.fo, self.store, self).exec()
-        self.reload_projects()
+        before = {p.id: p.perk_project_id for p in self.projects}
 
-    def reload_projects(self) -> None:
-        """Re-read projects and assign any unassigned, already-read receipts by date."""
+        def find(parent, hint=""):
+            got = self._pick_perk_project(parent, hint)
+            return (*got, self.fo) if got else None
+
+        ProjectsDialog(self.cfg, self.fo, self.store, self, find_perk_project=find).exec()
+        self.reload_projects(before)
+
+    def reload_projects(self, before: dict[str, str] | None = None) -> None:
+        """Re-read projects and assign any unassigned, already-read receipts by date.
+        A project whose Perk project changed passes it on to its receipts, unless one was set by hand."""
         self.projects = self.store.load_projects()
         self.form.set_projects(self.projects)
         n = 0
+        tf = self.cfg.field("project")
+        for p in self.projects:
+            old = (before or {}).get(p.id)
+            if tf is None or old is None or old == p.perk_project_id or not p.perk_project_id:
+                continue
+            for it in self.items:
+                if it.project_id == p.id and it.stage != Stage.SUBMITTED and it.tags.get(tf.dimension, "") in ("", old):
+                    it.tags[tf.dimension] = p.perk_project_id
+                    it.dirty = True
+                    self.store.save_item(it)
+                    self._item_edited(it)
+                    n += 1
         for it in self.items:
             if it.stage != Stage.SUBMITTED and projects.auto_assign(it, self.projects, self.cfg):
                 self._file_into(it, next(p for p in self.projects if p.id == it.project_id))
@@ -767,47 +977,200 @@ class MainWindow(QMainWindow):
         self._refresh_table(self.table.currentIndex().row())
         self._select(self.table.currentIndex().row())
         if n:
-            self.status.showMessage(f"Assigned {n} receipt(s) to projects by date.", 8000)
-
-    def save_local(self) -> None:
-        self.store.save_items(self.items)
-        self.status.showMessage("Saved on this computer.", 4000)
+            self.notify(f"Updated {n} receipt(s) from your projects (by receipt date).")
 
     # ------------------------------------------------------------------ Perk
-    def refresh_options(self) -> None:
+    def _expense_ids_for_options(self) -> list[str]:
+        """The Perk drafts in the list: each can offer its own categories."""
+        return list(dict.fromkeys(it.perk_expense_id for it in self.items
+                                  if it.perk_expense_id and it.read_by_perk and it.stage != Stage.SUBMITTED))
+
+    def _load_options(self, expense_ids: list[str]) -> FormOptions | None:
+        """Runs in the worker: Perk's lists for each draft, joined together. One that fails is skipped."""
+        fo = None
+        for eid in expense_ids:
+            try:
+                got = self.svc.form_options(eid)
+            except Exception:   # noqa: BLE001  (deleted draft, network): the others still count
+                log.debug("form options for %s failed", eid, exc_info=True)
+                continue
+            fo = got if fo is None else fo.merged(got)
+        return fo
+
+    def _web_key(self, dim: str) -> str:
+        return f"web_tag_options:{dim}"
+
+    def _with_web_tags(self, fo: FormOptions | None) -> FormOptions | None:
+        """Add the tag options read from the Perk web form (e.g. every Project Name) to Perk's lists."""
+        extra = FormOptions()
+        for tf in self.cfg.tag_fields:
+            rows = self.store.get(self._web_key(tf.dimension)) or []
+            if rows:
+                extra.tags[tf.dimension] = [Option(r["id"], r["name"]) for r in rows]
+        if not extra.tags:
+            return fo
+        return (fo or FormOptions()).merged(extra)
+
+    def _use_options(self, fo: FormOptions | None, replace: bool = False) -> None:
+        if not fo:
+            return
+        fo = self._with_web_tags(fo)
+        self.fo = fo if (replace or not self.fo) else self.fo.merged(fo)
+        self.store.cache_form_options(self.fo)
+        self.form.set_options(self.fo)
+        if not self.busy:
+            self._refresh_table(self.table.currentIndex().row())
+
+    def _options_summary(self) -> str:
+        if not self.fo:
+            return "none yet"
+        parts = [f"{len(self.fo.categories)} categories"]
+        for tf in self.cfg.tag_fields:
+            parts.append(f"{len(self.fo.tags.get(tf.dimension, []))} {tf.label}")
+        return ", ".join(parts)
+
+    def _draft_url(self) -> str:
+        """A Perk draft to search from: the receipt on screen if it is one, else any in the list."""
+        cur = self.form.item
+        drafts = [it for it in ([cur] if cur else []) + self.items
+                  if it and it.expense_url and it.stage in (Stage.READ_BY_PERK, Stage.FIELDS_SAVED, Stage.PARTICIPANTS_SAVED)]
+        return drafts[0].expense_url if drafts else ""
+
+    def _search_projects(self, dim: str, label: str, url: str, expense_id: str, query: str) -> list[tuple[str, str]]:
+        """Runs in the worker. Perk's MCP search if its tool offers one, else Perk's dropdown search on the web form."""
+        rows: list[tuple[str, str]] = []
+        if expense_id and hasattr(self.svc, "search_form_options"):
+            try:
+                fo = self.svc.search_form_options(expense_id, query)
+                rows = [(o.id, o.name) for o in (fo.tags.get(dim, []) if fo else [])]
+            except Exception:   # noqa: BLE001  fall back to the web form
+                log.debug("MCP option search failed", exc_info=True)
+        if rows:
+            return rows
+        if not self.tag_searcher:
+            raise RuntimeError("searching needs the browser component (Playwright). Run run-app.bat again to install it.")
+        res = self.tag_searcher(url, query, label)
+        known = {o.name: o.id for o in (self.fo.tags.get(dim, []) if self.fo else [])}
+        if any(n in known and known[n] != i for n, i in res.ids.items()):
+            log.info("Web option ids differ from MCP ids; endpoints %s", res.endpoints)
+            raise RuntimeError("Perk's web ids for these projects don't match the ones its expense tools use, "
+                               "so they can't be saved from here.")
+        if res.names and not res.ids:
+            log.info("Search found %d names without ids; endpoints %s notes %s", len(res.names), res.endpoints, res.notes)
+            raise RuntimeError(f"Perk showed {len(res.names)} match(es) but their ids weren't found, so they can't be "
+                               "saved from here.")
+        if not res.names and res.notes:
+            raise RuntimeError(res.notes[0])
+        return [(res.ids[n], n) for n in res.names if n in res.ids]
+
+    def _pick_perk_project(self, parent=None, hint: str = "") -> tuple[str, str] | None:
+        """Search Perk's Project Name list; the chosen project is kept in the dropdowns. (id, name) or None."""
+        tf = self.cfg.field("project")
+        if not tf or self.busy:
+            return None
+        url = self._draft_url()
+        if not url:
+            self.notify("Read a receipt with Perk first: the search runs on one of your Perk drafts.", "Search Perk")
+            return None
+        it = self.form.item
+        eid = it.perk_expense_id if (it and it.expense_url == url) else ""
+        if not eid:
+            eid = next((x.perk_expense_id for x in self.items if x.expense_url == url), "")
+        dlg = PerkSearchDialog(tf.label, lambda q: self._search_projects(tf.dimension, tf.label, url, eid, q),
+                               parent or self, initial=project_number(hint))
+        if dlg.exec() != QDialog.DialogCode.Accepted or not dlg.chosen:
+            return None
+        oid, name = dlg.chosen
+        self._remember_web_option(tf.dimension, oid, name)
+        return oid, name
+
+    def search_perk_projects(self) -> None:
+        """Search Perk's Project Name list and set the chosen one on the receipt on screen."""
+        tf = self.cfg.field("project")
+        got = self._pick_perk_project()
+        if not got:
+            return
+        oid, name = got
+        it = self.form.item
+        if it and it.stage != Stage.SUBMITTED:
+            it.tags[tf.dimension] = oid
+            it.dirty = True
+            self.store.save_item(it)
+            self.form.load(it)
+            self._item_edited(it)
+            self.notify(f"“{name}” is set as the {tf.label} on this receipt. Save to Perk to keep it.", "Search Perk")
+        else:
+            self.notify(f"“{name}” is now in the {tf.label} dropdown.", "Search Perk")
+
+    def _remember_web_option(self, dim: str, oid: str, name: str) -> None:
+        """Keep a project found by search in the dropdown from now on (also after refreshes and restarts)."""
+        rows = [r for r in (self.store.get(self._web_key(dim)) or []) if r.get("id") != oid]
+        rows.append({"id": oid, "name": name})
+        self.store.put(self._web_key(dim), rows)
+        self._use_options(self.fo or FormOptions())
+
+    def refresh_options(self, manual: bool = False) -> None:
+        """Rebuild the dropdowns from Perk: a recent draft plus every draft in the list.
+        At start-up it reports in the bar; from the menu it reports in a message."""
+        say = (lambda m: self.notify(m, "Perk dropdowns")) if manual else (lambda m: self.status.showMessage(m, 8000))
+        ids = self._expense_ids_for_options()
+
         def load():
             eid = self.svc.recent_open_draft_id()
-            return self.svc.form_options(eid) if eid else None
+            # Perk gives each expense its own lists, so join several: the drafts here plus recent
+            # expenses. That way every Project Name (and category) Perk offers shows in the dropdowns.
+            try:
+                recent = self.svc.recent_expense_ids(RECENT_FOR_OPTIONS)
+            except Exception:   # noqa: BLE001
+                recent = []
+            return self._load_options(list(dict.fromkeys(([eid] if eid else []) + ids + recent)))
 
         def done(fo):
             if fo:
-                self.fo = fo
-                self.store.cache_form_options(fo)
-                self.form.set_options(fo)
-                self.status.showMessage("Dropdowns updated from Perk.", 4000)
+                self._use_options(fo, replace=True)
+                say("Dropdowns updated from Perk.")
             elif not self.fo:
-                self.status.showMessage("Dropdowns will load after the first receipt is sent to Perk.", 8000)
+                say("Dropdowns will load after the first receipt is sent to Perk.")
 
-        worker.run(load, on_done=done, on_failed=lambda e: self.status.showMessage(f"Couldn't load dropdowns: {e}", 8000))
+        worker.run(load, on_done=done, on_failed=lambda e: say(f"Couldn't load dropdowns: {e}"))
+
+    def notify(self, text: str, title: str = "Igloo Expense Manager") -> None:
+        """A message the user needs to see: a box in the middle of the window, not the status bar."""
+        self.status.clearMessage()
+        QMessageBox.information(self, title, text)
 
     def _set_busy(self, busy: bool, text: str = "") -> None:
         self.busy = busy
         # Nothing may change the receipts while Perk calls are running.
-        for w in (self.b_read, self.b_save, self.b_submit, self.b_bulk, self.b_preset, self.b_projects, self.b_save_local, self.b_imp, self.b_dir,
+        for w in (self.b_read, self.b_save, self.b_submit, self.b_bulk, self.b_projects, self.b_imp, self.b_dir,
                   self.b_rm, self.form, self.menuBar()):
             w.setEnabled(not busy)
         self.setAcceptDrops(not busy)
         self.form.locked = busy
         self.form.load(self.form.item)   # re-applies the lock and read-only rules
-        if text:
+        if busy:
+            self.summary.hide()
+            self.busybar.start(text or "Working with Perk…")
+            self._row_anim.start()
+            QApplication.setOverrideCursor(Qt.CursorShape.BusyCursor)   # arrow + spinner: still usable
+        else:
+            self.busybar.stop()
+            self._row_anim.stop()
+            self.summary.show()
+            if QApplication.overrideCursor():
+                QApplication.restoreOverrideCursor()
+        if busy:
+            self.status.clearMessage()   # the bar above says what's happening
+        elif text:
             self.status.showMessage(text)
 
     def _run_batch(self, label: str, items: list[ExpenseItem], fn, after=None) -> None:
         """Run fn(item) sequentially off the UI thread; one failure never stops the rest."""
         results: list[tuple[ExpenseItem, str]] = []
 
-        def job():
+        def job(progress):
             for i, it in enumerate(items, 1):
+                progress(("start", i, it))
                 try:
                     fn(it)
                     # Some steps finish but leave work outstanding (e.g. participants not verified).
@@ -821,10 +1184,28 @@ class MainWindow(QMainWindow):
                     it.last_error = it.last_error or str(e)
                     self.store.save_item(it)
                     results.append((it, str(e)))
+                progress(("end", i, it))
             return results
 
-        def done(res):
+        title, _ = BUSY_TEXT.get(label, (label, ""))
+
+        def step_progress(ev):
+            kind, i, it = ev
+            if kind == "start":
+                self._progress[it.id] = "active"
+                who = it.merchant or it.file_name
+                self.busybar.set_text(f"{title}… {i} of {len(items)}" + (f" · {who}" if len(items) > 1 else ""))
+            else:
+                self._progress.pop(it.id, None)
+                self._update_cells(it)   # what Perk read shows as soon as each receipt is done
+            self._update_status(it)
+
+        def finish():
+            self._progress.clear()
             self._set_busy(False)
+
+        def done(res):
+            finish()
             ok = sum(1 for _, err in res if not err)
             self._refresh_table(self.table.currentIndex().row())
             self.form.set_options(self.fo)   # first upload may have just loaded the dropdowns
@@ -835,10 +1216,16 @@ class MainWindow(QMainWindow):
             if fails:
                 QMessageBox.warning(self, label, msg + "\n\n" + "\n".join(fails[:15]))
             else:
-                self.status.showMessage(msg, 8000)
+                self.notify(msg, label)
 
-        self._set_busy(True, f"{label}…")
-        worker.run(job, on_done=done, on_failed=lambda e: (self._set_busy(False), QMessageBox.critical(self, label, str(e))))
+        self._busy_label = label
+        self._progress = {it.id: "queued" for it in items}
+        for it in items:
+            self._update_status(it)
+        self._set_busy(True, f"{title}…")
+        worker.run(job, on_done=done, on_progress=step_progress,
+                   on_failed=lambda e: (finish(), self._refresh_table(self.table.currentIndex().row()),
+                                        QMessageBox.critical(self, label, str(e))))
 
     def send_to_perk(self) -> None:
         pool = self.checked_items() or self.items
@@ -858,7 +1245,7 @@ class MainWindow(QMainWindow):
         items = [it for it in pool
                  if it.stage in (Stage.IMPORTED, Stage.UPLOAD_REQUESTED, Stage.RECEIPT_UPLOADED)]
         if not items:
-            self.status.showMessage("Nothing to send: tick receipts that haven't been sent yet.", 6000)
+            self.notify("Nothing to send: tick receipts that haven't been sent yet.", "Read Receipts")
             return
         if QMessageBox.question(
                 self, "Read Receipts",
@@ -869,20 +1256,41 @@ class MainWindow(QMainWindow):
 
         def step(it):
             self.wf.read_with_perk(it, self.fo)
-            if not self.fo and it.perk_expense_id:
-                self.fo = self.svc.form_options(it.perk_expense_id)
-                self.store.cache_form_options(self.fo)
-                self.wf.apply_defaults(it, self.fo)
+            if it.perk_expense_id and it.read_by_perk:
+                # This draft's own lists: Perk may have picked a category only it offers.
+                mine = self._load_options([it.perk_expense_id])
+                if mine:
+                    self.fo = mine if not self.fo else self.fo.merged(mine)
+                    self.store.cache_form_options(self.fo)
+                    self.wf.apply_defaults(it, self.fo)
             self._auto_project(it)
             self.store.save_item(it)
 
         self._run_batch("Read Receipts", items, step)
 
-    def save_to_perk(self) -> None:
-        items = [it for it in (self.checked_items() or self.target_items())
-                 if it.stage in (Stage.READ_BY_PERK, Stage.FIELDS_SAVED, Stage.PARTICIPANTS_SAVED)]
+    def save_to_perk(self, _checked: bool = False, targets: list[ExpenseItem] | None = None) -> None:
+        options_checked = targets is not None   # second pass, after asking Perk for the drafts' lists
+        pool = targets if options_checked else (self.checked_items() or self.target_items())
+        items = [it for it in pool if it in self.items
+                 and it.stage in (Stage.READ_BY_PERK, Stage.FIELDS_SAVED, Stage.PARTICIPANTS_SAVED)]
         if not items:
-            self.status.showMessage("Press Read Receipts first, then save your changes.", 6000)
+            self.notify("Press Read Receipts first, then save your changes.", "Save to Perk")
+            return
+        unknown = [it.perk_expense_id for it in items if self.fo and not self.fo.knows(it)]
+        if unknown and not options_checked:
+            # A value the dropdowns don't list (e.g. a category Perk picked that only that draft offers):
+            # ask Perk for that draft's lists before calling it unavailable.
+            def done(fo):
+                self._set_busy(False)
+                self._use_options(fo)
+                self.save_to_perk(targets=items)   # the receipts chosen when Save was pressed
+
+            def failed(e):
+                self._set_busy(False)
+                self.save_to_perk(targets=items)
+
+            self._set_busy(True, "Checking Perk's lists…")
+            worker.run(self._load_options, unknown, on_done=done, on_failed=failed)
             return
         bad = [(it, validate(it, self.fo, self.cfg)) for it in items]
         bad = [(it, e) for it, e in bad if e]
@@ -894,7 +1302,8 @@ class MainWindow(QMainWindow):
     def submit(self) -> None:
         items = [it for it in self.target_items() if it.stage == Stage.PARTICIPANTS_SAVED and not it.dirty]
         if not items:
-            self.status.showMessage("Only fully saved expenses can be submitted.", 6000)
+            self.notify("Only fully saved expenses can be submitted. Save them to Perk first (they show a green tick).",
+                        "Submit for approval")
             return
         if QMessageBox.question(self, "Submit for approval",
                                 f"Submit {len(items)} expense(s) to your approver? This can't be undone here.") \
@@ -949,9 +1358,15 @@ class MainWindow(QMainWindow):
                                     f"Connected to Perk as {self.me.name} <{self.me.email}>.\n"
                                     f"Roles: {', '.join(map(str, (u or {}).get('roles', [])))}\n"
                                     f"Dropdowns loaded from draft: {self.fo.loaded_from_expense if self.fo else 'none'}\n"
+                                    f"Perk lists loaded: {self._options_summary()}\n"
                                     f"Logs (no passwords or tokens): {logs_dir()}")
         worker.run(self.svc.current_user, on_done=done, on_failed=lambda e: QMessageBox.warning(
             self, "Connection diagnostics", f"Perk connection failed: {e}\nLogs: {logs_dir()}"))
+
+    def show_phone_app(self) -> None:
+        from igloo_perk.config import app_data_dir
+        from .phone_dialog import PhoneAppDialog
+        PhoneAppDialog(app_data_dir(), self).exec()
 
     def sign_out(self) -> None:
         if QMessageBox.question(self, "Sign out", "Sign out of Perk on this computer?") == QMessageBox.StandardButton.Yes:

@@ -1,0 +1,25 @@
+<!doctype html><html><body>
+<label id="lbl">Project Name</label>
+<div role="combobox" aria-labelledby="lbl" tabindex="0" id="cb" style="border:1px solid #000;width:300px">Add Project Name</div>
+<div id="pop"></div>
+<script>
+// A virtualised dropdown like Perk's: options come from a JSON request, and only 8 rows render at a time.
+let all = [], first = 0;
+function render() {
+  const lb = document.getElementById('lb');
+  lb.innerHTML = '<div style="height:' + first * 30 + 'px"></div>';
+  all.slice(first, first + 8).forEach(o => {
+    const d = document.createElement('div'); d.setAttribute('role', 'option'); d.textContent = o.label;
+    d.style.height = '30px'; lb.appendChild(d);
+  });
+  lb.appendChild(Object.assign(document.createElement('div'), {style: 'height:' + (all.length - first - 8) * 30 + 'px'}));
+}
+document.getElementById('cb').addEventListener('click', async () => {
+  const r = await fetch('/api/spend/tags/options.json'); all = (await r.json()).data.items;
+  document.getElementById('pop').innerHTML = '<div id="wrap" style="height:240px;overflow:auto"><div role="listbox" id="lb"></div></div>';
+  const lb = document.getElementById('wrap');
+  lb.addEventListener('scroll', () => { first = Math.min(Math.floor(lb.scrollTop / 30), Math.max(all.length - 8, 0)); render(); });
+  render();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') document.getElementById('pop').innerHTML = ''; });
+</script></body></html>

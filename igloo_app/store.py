@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
-from .models import ExpenseItem, FormOptions, Participant, Preset, Stage
+from .models import ExpenseItem, FormOptions, Participant, Stage
 
 
 def _locked(fn):
@@ -31,7 +31,6 @@ CREATE TABLE IF NOT EXISTS uploaded (
 CREATE TABLE IF NOT EXISTS merchant_prefs (
     merchant_key TEXT NOT NULL, category_id TEXT NOT NULL, uses INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (merchant_key, category_id));
-CREATE TABLE IF NOT EXISTS presets (id TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS colleagues (
     email TEXT PRIMARY KEY, name TEXT, user_id TEXT, uses INTEGER NOT NULL DEFAULT 0, last_used REAL);
 CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -148,23 +147,6 @@ class Store:
         ).fetchone()
         return row[0] if row else None
 
-    # -- presets ------------------------------------------------------------
-    @_locked
-    def save_preset(self, p: Preset) -> None:
-        from dataclasses import asdict
-
-        self.db.execute("INSERT OR REPLACE INTO presets (id, data) VALUES (?, ?)", (p.id, json.dumps(asdict(p))))
-        self.db.commit()
-
-    @_locked
-    def load_presets(self) -> list[Preset]:
-        out = []
-        for (data,) in self.db.execute("SELECT data FROM presets").fetchall():
-            d = json.loads(data)
-            d["participants"] = [Participant(**x) for x in d.get("participants", [])]
-            out.append(Preset(**d))
-        return sorted(out, key=lambda p: p.name.lower())
-
     # -- travel projects ------------------------------------------------------
     @_locked
     def save_project(self, p) -> None:
@@ -181,11 +163,6 @@ class Store:
     @_locked
     def delete_project(self, project_id: str) -> None:
         self.db.execute("DELETE FROM projects WHERE id = ?", (project_id,))
-        self.db.commit()
-
-    @_locked
-    def delete_preset(self, preset_id: str) -> None:
-        self.db.execute("DELETE FROM presets WHERE id = ?", (preset_id,))
         self.db.commit()
 
     # -- colleagues (participants) ------------------------------------------

@@ -54,6 +54,17 @@ def participants_writer():
     return write
 
 
+def tag_searcher():
+    """Perk's dropdown search on the web form (read-only), if the browser component is installed."""
+    if importlib.util.find_spec("playwright") is None:
+        return None
+    from igloo_perk.web_tags import search_tag_options
+
+    def search(expense_url: str, query: str, label: str):
+        return search_tag_options(expense_url, query, label)
+    return search
+
+
 class Controller:
     def __init__(self, app: QApplication):
         self.app = app
@@ -100,7 +111,8 @@ class Controller:
             log.debug("could not store user label", exc_info=True)
         store = Store.for_user(app_data_dir(), uid)
         self.main = MainWindow(self.svc, store, self.cfg, me, name or "Account", self.sign_out,
-                               participants_writer=participants_writer())
+                               participants_writer=participants_writer(),
+                               tag_searcher=tag_searcher())
         self.main.show()
         if self.login:
             self.login.close()

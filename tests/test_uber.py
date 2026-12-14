@@ -329,3 +329,53 @@ def test_closed_window_imports_nothing_more(app, tmp_path):
     assert w.items == [] and (folder / "a.eml").exists()
     w.uber.check_folder()
     assert not r.queue
+
+
+def test_uber_receipts_file_into_project_folders_next_to_phone_receipts(app, tmp_path, monkeypatch):
+    from igloo_app import phone_inbox as pi
+    from igloo_app.models import Stage
+    from igloo_app.projects import Project
+    from igloo_app.store import Store
+    store = Store.for_user(tmp_path, "u1")
+    phone = tmp_path / "Dropbox" / "Apps" / "Igloo Receipts"
+    phone.mkdir(parents=True)
+    monkeypatch.setattr(pi, "default_folder", lambda *a, **k: phone)
+    store.save_project(Project("IGV-1127 Monash", "2026-12-08", "2026-12-12"))
+    w, _ = _window(tmp_path)
+    f = tmp_path / "trip.eml"
+    f.write_bytes(bytes(eml(BUSINESS_HTML)))
+    w.add_paths([str(f)])
+    assert pump(app, lambda: len(w.items) == 1)
+    it = w.items[0]
+    assert it.base_dir == str(phone)
+    it.stage, it.expense_date = Stage.READ_BY_PERK, "2026-12-10"     # as if Perk had read it
+    w._auto_project(it)
+    assert Path(it.path).parent == phone / "IGV-1127 Monash" and Path(it.path).exists()
+    w.close()
+
+
+def test_earlier_uber_receipts_move_out_of_app_data_on_start(app, tmp_path, monkeypatch):
+    from igloo_app import phone_inbox as pi
+    from igloo_app.models import Stage
+    from igloo_app.projects import Project
+    from igloo_app.store import Store
+    store = Store.for_user(tmp_path, "u1")
+    w, _ = _window(tmp_path)                                         # no Dropbox yet: PDF in app data
+    f = tmp_path / "trip.eml"
+    f.write_bytes(bytes(eml(BUSINESS_HTML)))
+    w.add_paths([str(f)])
+    assert pump(app, lambda: len(w.items) == 1)
+    it = w.items[0]
+    p = Project("IGV-1127 Monash", "2026-12-08", "2026-12-12")
+    store.save_project(p)
+    it.stage, it.expense_date, it.project_id = Stage.READ_BY_PERK, "2026-12-10", p.id
+    store.save_item(it)
+    assert pi.is_inside(it.path, w.uber.out_dir)
+    w.close()
+    phone = tmp_path / "Dropbox" / "Apps" / "Igloo Receipts"
+    phone.mkdir(parents=True)
+    monkeypatch.setattr(pi, "default_folder", lambda *a, **k: phone)
+    w2, _ = _window(tmp_path)
+    moved = w2.items[0]
+    assert Path(moved.path).parent == phone / "IGV-1127 Monash" and Path(moved.path).exists()
+    w2.close()

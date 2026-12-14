@@ -15,7 +15,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
-from .web_probe import LOGIN_WAIT_SECONDS, browser_profile_dir
+from .web_probe import LOGIN_WAIT_SECONDS, PROFILE_LOCK, browser_profile_dir
 
 PICKER = re.compile(r"^Participants")
 
@@ -63,7 +63,7 @@ def add_participants(expense_url: str, emails: list[str], headless: bool = False
     from playwright.sync_api import sync_playwright
 
     res = ParticipantResult()
-    with sync_playwright() as pw:
+    with PROFILE_LOCK, sync_playwright() as pw:
         try:
             ctx = pw.chromium.launch_persistent_context(str(browser_profile_dir()), channel=channel, headless=headless)
         except Exception:

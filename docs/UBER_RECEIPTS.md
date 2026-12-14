@@ -45,6 +45,10 @@ Dropbox. Use the download-and-drag route and ask IT whether Dropbox can be allow
 
 ## In the app
 
+Uber receipts are filed into project folders like phone receipts: once Perk has read a receipt and its date
+falls in one of your projects, its PDF moves to `Dropbox\Apps\Igloo Receipts\<project>` (or
+`Dropbox\Uber receipts\<project>` if the phone app isn't set up), and to `Submitted` after submitting.
+
 **Tools › Uber receipts…** shows the watched folder (default `Dropbox\Uber receipts`), a **Check now** button,
 and what the last check found. A receipt whose email doesn't say which profile was used is imported with an
 orange warning: remove it if it was personal.

@@ -56,7 +56,7 @@ def test_scan_missing_folder(tmp_path):
     assert phone_inbox.scan(tmp_path / "gone", set(), EXTS) == []
 
 
-def test_main_window_imports_from_phone_folder(tmp_path):
+def test_main_window_imports_from_phone_folder(tmp_path, monkeypatch):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     QtWidgets = pytest.importorskip("PySide6.QtWidgets")
     from PySide6.QtGui import QColor, QImage
@@ -79,8 +79,10 @@ def test_main_window_imports_from_phone_folder(tmp_path):
     img.save(str(inbox / "receipt-1.jpg"))
     t = time.time() - 60
     os.utime(inbox / "receipt-1.jpg", (t, t))
+    for k in ("LOCALAPPDATA", "APPDATA"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))   # Dropbox\Apps\Igloo Receipts is found by itself
     store = Store.for_user(tmp_path, "u1")
-    store.put(phone_inbox.PREF_FOLDER, str(inbox))
     w = MainWindow(Svc(), store, company.load(tmp_path), Participant(email="me@x.com", name="Me"), "Me", lambda: None)
     w.check_phone_folder()
     assert [os.path.basename(i.path) for i in w.items] == ["receipt-1.jpg"]
@@ -129,11 +131,47 @@ def test_phone_folder_found_once_it_appears(tmp_path, monkeypatch):
     w = MainWindow(Svc(), Store.for_user(tmp_path, "u1"), company.load(tmp_path),
                    Participant(email="me@x.com", name="Me"), "Me", lambda: None)
     assert w.phone_folder is None
+    said = []
+    monkeypatch.setattr(w, "_phone_notice", lambda text: said.append(text) or False)
+    w._say_if_no_phone_folder()   # a clear pop-up, not a setting to fill in
+    assert len(said) == 1 and "Apps › Igloo Receipts" in said[0]
+    assert not [a for a in w.menuBar().findChildren(type(w.menuBar().actions()[0])) if "Phone receipts" in a.text()]
     (od / "Apps" / "Igloo Receipts").mkdir(parents=True)   # the phone app connects, Dropbox syncs
     w.check_phone_folder()
     assert w.phone_folder == od / "Apps" / "Igloo Receipts"
     assert w._phone_watch.directories() == [str(od / "Apps" / "Igloo Receipts")]
+    w._say_if_no_phone_folder()
+    assert len(said) == 1   # found: nothing to say
     w.close()
+    app.processEvents()
+
+
+def test_iphone_user_can_turn_off_phone_reminder(tmp_path, monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6 import QtWidgets
+    from igloo_app import company
+    from igloo_app.models import Participant
+    from igloo_app.store import Store
+    from igloo_app.ui.main_window import MainWindow
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    class Svc:
+        def recent_open_draft_id(self):
+            return None
+
+    for k in ("LOCALAPPDATA", "APPDATA"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    store = Store.for_user(tmp_path, "u1")
+    w = MainWindow(Svc(), store, company.load(tmp_path), Participant(email="me@x.com", name="Me"), "Me", lambda: None)
+    said = []
+    monkeypatch.setattr(w, "_phone_notice", lambda text: said.append(text) or True)   # "I don't use the Android app"
+    w._say_if_no_phone_folder()
+    w._say_if_no_phone_folder()
+    assert len(said) == 1 and "Dropbox isn't set up" in said[0]
+    w.close()
+    app.processEvents()
     app.processEvents()
 
 
@@ -162,8 +200,10 @@ def test_delete_phone_receipts_both_ways(tmp_path, monkeypatch):
         img.fill(QColor(colour))
         img.save(str(inbox / f"r{i}.jpg"))
         os.utime(inbox / f"r{i}.jpg", (t, t))
+    for k in ("LOCALAPPDATA", "APPDATA"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     store = Store.for_user(tmp_path, "u1")
-    store.put(phone_inbox.PREF_FOLDER, str(inbox))
     w = MainWindow(Svc(), store, company.load(tmp_path), Participant(email="me@x.com", name="Me"), "Me", lambda: None)
     w.check_phone_folder()
     assert len(w.items) == 3

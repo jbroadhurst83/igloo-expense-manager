@@ -1,4 +1,5 @@
 """Offscreen UI smoke test: main window builds, imports receipts, loads dropdowns via the worker."""
+from pathlib import Path
 import os
 import time
 
@@ -286,4 +287,372 @@ def test_submitted_receipt_whose_file_is_gone_stays_listed(app, tmp_path, monkey
     assert pump(app, lambda: not w.busy and warnings)
     assert [it.merchant for it in w.items] == ["Shop"]
     assert w.items[0].stage == Stage.SUBMITTED and "Couldn't find the receipt file" in w.items[0].last_error
+    w.close()
+
+
+def test_busy_indicator_while_perk_works(app, tmp_path, monkeypatch):
+    """Spinner + 'n of m' in the bottom bar and on the receipt Perk is working on; gone when done."""
+    import threading
+    from igloo_app.models import ExpenseItem, Stage
+    from igloo_app.ui.main_window import BUSY, MainWindow
+
+    gate = threading.Event()
+
+    class Svc:
+        def recent_open_draft_id(self):
+            return None
+
+    store = Store.for_user(tmp_path, "u1")
+    for i in range(3):
+        store.save_item(ExpenseItem(path=str(tmp_path / f"r{i}.png"), sha256=str(i), stage=Stage.READ_BY_PERK,
+                                    perk_expense_id=f"E{i}", merchant=f"Shop {i}"))
+    w = MainWindow(Svc(), store, company.load(tmp_path), Participant(email="me@x.com", name="Me"), "Me", lambda: None)
+    w._run_batch("Save to Perk", list(w.items), lambda it: gate.wait(3))
+    busy = lambda r: (w.model.item(r, 4).text(), w.model.item(r, 4).data(BUSY))
+    assert pump(app, lambda: busy(0) == ("Saving…", "active"))
+    assert busy(1) == ("Waiting…", "queued") and busy(2) == ("Waiting…", "queued")
+    assert w.busybar.isVisibleTo(w) and w.busybar.spinner.spinning and not w.summary.isVisibleTo(w)
+    assert "Saving to Perk… 1 of 3" in w.busybar.label.text() and "Shop 0" in w.busybar.label.text()
+    assert not w.b_save.isEnabled()
+    gate.set()
+    assert pump(app, lambda: not w.busy)
+    assert all(w.model.item(r, 4).data(BUSY) is None for r in range(3))
+    assert not w.busybar.isVisibleTo(w) and not w.busybar.spinner.spinning and w.summary.isVisibleTo(w)
+    assert QtWidgets.QApplication.overrideCursor() is None
+    w.close()
+
+
+def test_category_only_its_draft_offers_is_not_called_unavailable(app, tmp_path, monkeypatch):
+    """Perk gives each draft its own category list. A category Perk picked for one receipt that isn't in the
+    cached lists is checked against that draft's lists before Save to Perk calls it unavailable."""
+    from igloo_app.models import ExpenseItem, Stage
+    from igloo_app.ui.main_window import MainWindow
+
+    base = FormOptions(categories=[Option("ProjectLunch", "Project - Lunch")], cost_objects=[Option("c1", "Project Delivery")],
+                       tags={}, currencies=["AUD"])
+    asked = []
+
+    class Svc:
+        def recent_open_draft_id(self):
+            return None
+
+        def form_options(self, eid):
+            asked.append(eid)
+            return FormOptions(categories=[Option("ProjectSnacks", "Project - Snacks")], cost_objects=[], tags={},
+                               currencies=["AUD"], loaded_from_expense=eid)
+
+    store = Store.for_user(tmp_path, "u1")
+    store.cache_form_options(base)
+    store.save_item(ExpenseItem(path=str(tmp_path / "r.jpg"), sha256="s", stage=Stage.READ_BY_PERK, perk_expense_id="E9",
+                                merchant="WHSmith", expense_date="2026-12-13", total_amount=5.5, currency="AUD",
+                                category_id="ProjectSnacks", cost_center_id="c1", comment="c"))
+    w = MainWindow(Svc(), store, company.load(tmp_path), Participant(email="me@x.com", name="Me"), "Me", lambda: None)
+    assert pump(app, lambda: w.fo.name_of("categories", "ProjectSnacks"))   # loaded at start-up for drafts in the list
+    warnings, saved = [], []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *a, **k: warnings.append(a[2]))
+    monkeypatch.setattr(w.wf, "save_to_perk", lambda it, fo: saved.append(it.merchant))
+    # Even if the cached lists lack it at Save time, Perk is asked first.
+    w.fo = base
+    w.table.selectRow(0)
+    w.save_to_perk()
+    w.table.selectRow(1)   # browsing elsewhere while Perk is asked must not change what gets saved
+    assert pump(app, lambda: saved or warnings)
+    assert saved == ["WHSmith"] and not warnings and "E9" in asked
+    assert pump(app, lambda: not w.busy)
+    w.close()
+
+
+def test_select_all_and_deselect_all(app, tmp_path):
+    from igloo_app.models import ExpenseItem
+    from igloo_app.ui.main_window import MainWindow
+
+    class Svc:
+        def recent_open_draft_id(self):
+            return None
+
+    store = Store.for_user(tmp_path, "u1")
+    for i in range(3):
+        store.save_item(ExpenseItem(path=str(tmp_path / f"r{i}.png"), sha256=str(i)))
+    w = MainWindow(Svc(), store, company.load(tmp_path), Participant(email="me@x.com", name="Me"), "Me", lambda: None)
+    hdr = w.table.horizontalHeader()
+    assert hdr.state == "off"
+    w.model.item(1, 0).setCheckState(QtCore.Qt.CheckState.Checked)
+    assert hdr.state == "some" and len(w.checked_items()) == 1
+    hdr.sectionClicked.emit(0)            # header tick box: tick all
+    assert len(w.checked_items()) == 3 and hdr.state == "on" and "3 ticked" in w.summary.text()
+    hdr.sectionClicked.emit(0)            # again: untick all
+    assert w.checked_items() == [] and hdr.state == "off"
+    w.select_all()                        # Edit › Select all receipts (Ctrl+A)
+    assert len(w.checked_items()) == 3
+    w.deselect_all()                      # Edit › Deselect all receipts (Ctrl+Shift+A)
+    assert w.checked_items() == []
+    w.close()
+
+
+
+def test_project_name_dropdown_joins_every_expenses_list(app, tmp_path):
+    """Perk gives each expense its own Project Name options; the receipt's dropdown shows them all, sorted."""
+    from pathlib import Path
+    from igloo_app.models import ExpenseItem, Stage
+    from igloo_app.ui.main_window import MainWindow
+    cfg = company.load(Path("/nonexistent"))
+    dim = cfg.field("project").dimension
+    lists = {"D": ["MK153"], "E1": ["IGV1146", "E7051"], "R1": ["IGV1004"], "R2": ["E7051", "E7300"]}
+
+    class Svc:
+        def recent_open_draft_id(self):
+            return "D"
+
+        def recent_expense_ids(self, limit):
+            return ["R1", "R2"]
+
+        def form_options(self, eid):
+            return FormOptions(tags={dim: [Option(n.lower(), n) for n in lists[eid]]}, loaded_from_expense=eid)
+
+    store = Store.for_user(tmp_path, "u1")
+    store.save_item(ExpenseItem(path=str(tmp_path / "r.jpg"), sha256="s", stage=Stage.READ_BY_PERK,
+                                perk_expense_id="E1", merchant="Shell"))
+    w = MainWindow(Svc(), store, cfg, Participant(email="me@x.com", name="Me"), "Me", lambda: None)
+    assert pump(app, lambda: w.fo and len(w.fo.tags.get(dim, [])) == 5)
+    w.table.selectRow(0)
+    app.processEvents()
+    cb = w.form.tag_combos[dim]
+    assert [cb.itemText(i) for i in range(1, cb.count())] == ["E7051", "E7300", "IGV1004", "IGV1146", "MK153"]
+    assert "5 projects from Perk" in cb.toolTip()
+    w.close()
+
+
+def test_messages_pop_up_in_the_middle(app, tmp_path, _no_modal_info_boxes):
+    from igloo_app.ui.main_window import MainWindow
+
+    class Svc:
+        def recent_open_draft_id(self):
+            return None
+
+    w = MainWindow(Svc(), Store.for_user(tmp_path, "u1"), company.load(tmp_path),
+                   Participant(email="me@x.com", name="Me"), "Me", lambda: None)
+    w.send_to_perk()
+    w.save_to_perk()
+    w.submit()
+    shown = _no_modal_info_boxes
+    assert any("Nothing to send" in m for m in shown)
+    assert any("Read Receipts first" in m for m in shown) and any("fully saved" in m for m in shown)
+    assert w.status.currentMessage() == ""
+    w.close()
+
+
+
+def _search_window(tmp_path, searcher, svc_extra=None):
+    from igloo_app.models import ExpenseItem, Stage
+    from igloo_app.ui.main_window import MainWindow
+    cfg = company.load(tmp_path)
+    dim = cfg.field("project").dimension
+
+    class Svc:
+        def recent_open_draft_id(self):
+            return None
+
+    svc = Svc()
+    for k, v in (svc_extra or {}).items():
+        setattr(svc, k, v)
+    store = Store.for_user(tmp_path, "u1")
+    store.cache_form_options(FormOptions(tags={dim: [Option("p1146", "IGV1146")]}))
+    store.save_item(ExpenseItem(path=str(tmp_path / "r.jpg"), sha256="s", stage=Stage.READ_BY_PERK, perk_expense_id="E1",
+                                expense_url="https://app.perk.com/expenses/E1", merchant="Eat House"))
+    w = MainWindow(svc, store, cfg, Participant(email="me@x.com", name="Me"), "Me", lambda: None, tag_searcher=searcher)
+    w.table.selectRow(0)
+    return w, store, dim
+
+
+def _fake_dialog(monkeypatch, query, pick=0, seen=None):
+    """Stands in for the search window: runs the search the user would type and picks a result."""
+    from igloo_app.ui import main_window
+
+    class Dlg:
+        def __init__(self, label, search, parent=None, initial=""):
+            self.search, self.chosen, self.initial = search, None, initial
+            Dlg.last = self
+
+        def exec(self):
+            rows = self.search(query)
+            if seen is not None:
+                seen.extend(rows)
+            if not rows:
+                return QtWidgets.QDialog.DialogCode.Rejected
+            self.chosen = rows[pick]
+            return QtWidgets.QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(main_window, "PerkSearchDialog", Dlg)
+
+
+def test_search_perk_projects_sets_the_receipt(app, tmp_path, monkeypatch, _no_modal_info_boxes):
+    """Typing a keyword finds the project in Perk (as in Perk's own dropdown); it's set and kept in the list."""
+    from igloo_perk.web_tags import WebTagResult
+    calls = []
+
+    def searcher(url, query, label):
+        calls.append((url, query, label))
+        return WebTagResult(names=["IGV1216 Shell"], ids={"IGV1216 Shell": "p1216"})
+
+    w, store, dim = _search_window(tmp_path, searcher)
+    _fake_dialog(monkeypatch, "shell")
+    w.search_perk_projects()
+    assert calls == [("https://app.perk.com/expenses/E1", "shell", "Project Name")]
+    it = w.items[0]
+    assert it.tags[dim] == "p1216" and it.dirty
+    assert w.form.tag_combos[dim].currentData() == "p1216"
+    assert any("IGV1216 Shell" in m and "Save to Perk" in m for m in _no_modal_info_boxes)
+    # Stays in the dropdown after a refresh that replaces Perk's lists, and after a restart.
+    w._use_options(FormOptions(tags={dim: [Option("p1146", "IGV1146")]}), replace=True)
+    assert {o.id for o in w.fo.tags[dim]} == {"p1146", "p1216"}
+    w.close()
+
+
+def test_search_uses_perk_mcp_search_when_offered(app, tmp_path, monkeypatch):
+    web = []
+    dimname = {}
+
+    def mcp_search(eid, q):
+        return FormOptions(tags={dimname["d"]: [Option("p1211", "IGV1211 RMIT")]})
+
+    w, store, dim = _search_window(tmp_path, lambda *a: web.append(a), {"search_form_options": mcp_search})
+    dimname["d"] = dim
+    rows = []
+    _fake_dialog(monkeypatch, "rmit", seen=rows)
+    w.search_perk_projects()
+    assert rows == [("p1211", "IGV1211 RMIT")] and web == []   # no browser needed
+    assert w.items[0].tags[dim] == "p1211"
+    w.close()
+
+
+def test_search_refuses_web_ids_that_differ_from_perks(app, tmp_path, monkeypatch):
+    from igloo_perk.web_tags import WebTagResult
+    w, store, dim = _search_window(
+        tmp_path, lambda u, q, l: WebTagResult(names=["IGV1146"], ids={"IGV1146": "web-id"}))
+    with pytest.raises(RuntimeError, match="don't match"):
+        w._search_projects(dim, "Project Name", "u", "E1", "1146")
+    w.close()
+
+
+def test_perk_search_prompts_for_project_number(app):
+    from igloo_app.ui.perk_search import PerkSearchDialog, project_number
+    assert project_number("IGV-1216 Shell") == "1216" and project_number("Shell") == ""
+    d = PerkSearchDialog("Project Name", lambda q: [], initial="1216")
+    assert "project number" in d.tip.text() and "1216" in d.query.placeholderText()
+    assert d.query.text() == "1216"
+    d.close()
+
+
+def test_perk_search_dialog(app):
+    from igloo_app.ui.perk_search import PerkSearchDialog
+    d = PerkSearchDialog("Project Name", lambda q: [("p1216", "IGV1216 Shell")] if q == "shell" else [])
+    d.query.setText("shell")
+    d.run_search()
+    assert d.busy and d.spinner.spinning
+    assert pump(app, lambda: d.results.count() == 1)
+    assert not d.busy and d.b_use.isEnabled() and "1 match" in d.info.text()
+    d.use()
+    assert d.chosen == ("p1216", "IGV1216 Shell")
+    d2 = PerkSearchDialog("Project Name", lambda q: [])
+    d2.query.setText("zzz")
+    d2.run_search()
+    assert pump(app, lambda: not d2.busy) and "Nothing in Perk matches" in d2.info.text()
+
+
+def test_perk_search_dialog_waits_for_search_before_closing(app):
+    import threading
+    from igloo_app.ui.perk_search import PerkSearchDialog
+    gate = threading.Event()
+    d = PerkSearchDialog("Project Name", lambda q: (gate.wait(3), [("p", "IGV1216 Shell")])[1])
+    d.show()
+    d.query.setText("shell")
+    d.run_search()
+    d.reject()                                   # Cancel / Esc while searching
+    assert d.isVisible() and d.busy and not d.b_cancel.isEnabled()
+    gate.set()
+    assert pump(app, lambda: not d.busy)
+    d.reject()
+    assert not d.isVisible()
+
+
+def test_projects_window_searches_perk_and_passes_project_to_receipts(app, tmp_path, monkeypatch, _no_modal_info_boxes):
+    """In the Projects window, Search Perk sets the trip's Perk project; its receipts pick it up."""
+    from igloo_app.projects import Project
+    from igloo_app.ui import main_window
+    from igloo_perk.web_tags import WebTagResult
+    w, store, dim = _search_window(
+        tmp_path, lambda u, q, l: WebTagResult(names=["IGV1216 Shell"], ids={"IGV1216 Shell": "p1216"}))
+    trip = Project(name="IGV-1216 Shell", start="2026-12-13", end="2026-12-17")
+    store.save_project(trip)
+    it = w.items[0]
+    it.project_id = trip.id           # already filed under the trip, no Perk project yet
+    store.save_item(it)
+    w.projects = store.load_projects()
+    _fake_dialog(monkeypatch, "shell")
+
+    class Dialog(main_window.ProjectsDialog):
+        def exec(self):
+            assert self.find_perk_project is not None
+            self.name.setText("IGV-1216 Shell")
+            self.search_perk()
+            assert main_window.PerkSearchDialog.last.initial == "1216"   # starts from the project number
+            assert self.perk.currentData() == "p1216" and self.perk.currentText() == "IGV1216 Shell"
+            self._save()
+            return 1
+
+    monkeypatch.setattr(main_window, "ProjectsDialog", Dialog)
+    w.edit_projects()
+    assert store.load_projects()[0].perk_project_id == "p1216"
+    assert it.tags[dim] == "p1216" and it.dirty
+    assert {o.id for o in w.fo.tags[dim]} >= {"p1216"}   # kept in the receipt dropdown too
+    w.close()
+
+
+def test_presets_are_gone(app, tmp_path):
+    """Projects cover what Presets did: no Presets button or menu entry."""
+    from PySide6.QtWidgets import QPushButton
+    w, store, dim = _search_window(tmp_path, None)
+    assert not [b for b in w.findChildren(QPushButton) if "Preset" in b.text()]
+    assert not [a for a in w.menuBar().findChildren(type(w.menuBar().actions()[0])) if "Preset" in a.text()]
+    w.close()
+
+
+def test_submit_button_is_green(app, tmp_path):
+    from igloo_app.ui import theme
+    w, store, dim = _search_window(tmp_path, None)
+    assert w.b_submit.objectName() == "Submit" and w.b_save.objectName() == "Primary"
+    assert f"QPushButton#Submit {{ background: {theme.OK}" in theme.QSS
+    w.close()
+
+
+def test_open_receipts_folder_menu(app, tmp_path, monkeypatch):
+    """File › Open receipts folder lists where receipts are filed (with their project and Submitted folders)."""
+    from igloo_app.ui import main_window
+    opened = []
+    monkeypatch.setattr(main_window.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()) or True)
+    w, store, dim = _search_window(tmp_path, None)
+    w.phone_folder = None
+    assert w.receipt_folders() == [tmp_path]
+    w.form.item = None
+    w._fill_folders_menu()
+    acts = [a for a in w.folders_menu.actions() if a.text()]
+    assert [a.text() for a in acts] == [str(tmp_path)]
+    acts[0].trigger()
+    assert [Path(o) for o in opened] == [tmp_path]   # Qt gives forward slashes on Windows
+    assert "Open receipts folder" in [a.text() for a in w.menuBar().actions()[0].menu().actions()]
+    w.close()
+
+
+def test_edits_save_automatically_without_a_save_button(app, tmp_path):
+    """No Save locally button: every change in the form is already stored on this computer."""
+    from PySide6.QtWidgets import QPushButton
+    w, store, dim = _search_window(tmp_path, None)
+    assert not [b for b in w.findChildren(QPushButton) if "locally" in b.text()]
+    it = w.items[0]
+    w.form.load(it)
+    w.form.comment.setPlainText("Client dinner")
+    w.form.merchant.setText("Eat House Pty")
+    w.form.merchant.textEdited.emit("Eat House Pty")
+    back = next(x for x in store.load_items() if x.id == it.id)
+    assert back.comment == "Client dinner" and back.merchant == "Eat House Pty"
     w.close()

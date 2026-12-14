@@ -19,7 +19,6 @@ from typing import Iterable, Mapping
 
 DEFAULT_APP_NAME = "Igloo Receipts"
 SETTLE_SECONDS = 5          # skip files Dropbox is still writing
-PREF_FOLDER = "phone_inbox_folder"
 PREF_SEEN = "phone_inbox_seen"
 
 

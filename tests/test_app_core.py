@@ -5,7 +5,7 @@ import pytest
 
 from igloo_app import categorise
 from igloo_app.company import DEFAULT
-from igloo_app.models import ExpenseItem, FormOptions, Option, Participant, Preset, Stage, sha256_file
+from igloo_app.models import ExpenseItem, FormOptions, Option, Participant, Stage, sha256_file
 from igloo_app.service import PerkToolError, parse_form_options
 from igloo_app.store import Store, merchant_key
 from igloo_app.validation import validate
@@ -180,14 +180,12 @@ def test_validation_messages():
         assert frag in errs
 
 
-def test_store_roundtrip_and_presets(tmp_path):
+def test_store_roundtrip(tmp_path):
     s = Store.for_user(tmp_path, "1656781")
     it = ExpenseItem(path="a.pdf", sha256="h", participants=[Participant(email="a@b.c")], stage=Stage.FIELDS_SAVED)
     s.save_item(it)
     back = s.load_items()[0]
     assert back.stage == Stage.FIELDS_SAVED and back.participants[0].email == "a@b.c"
-    s.save_preset(Preset(name="Sydney install", tags={CARD_DIM: "ccard"}, participants=[Participant(email="p@x")]))
-    assert s.load_presets()[0].participants[0].email == "p@x"
     assert (tmp_path / "users" / "1656781" / "expenses.db").exists()
 
 
@@ -379,3 +377,46 @@ def test_submitted_status_values():
     from igloo_app.workflow import is_submitted_status
     assert not any(is_submitted_status(s) for s in (None, "", 0, 1, "0", "Draft", "needsRevision"))
     assert all(is_submitted_status(s) for s in (2, 3, "2", "InApproval", "inReview"))
+
+
+def test_form_options_merge_and_knows():
+    a = FormOptions(categories=[Option("ProjectLunch", "Project - Lunch")], cost_objects=[Option("cc1", "Project Delivery")],
+                    tags={CARD_DIM: [Option("ccard", "Company Credit Card")]}, currencies=["AUD"])
+    b = FormOptions(categories=[Option("ProjectSnacks", "Project - Snacks"), Option("ProjectLunch", "Project - Lunch")],
+                    tags={CARD_DIM: [Option("pers", "Personal Expense")], "dim2": [Option("x", "X")]}, currencies=["USD"])
+    item = ExpenseItem(path="r.jpg", sha256="s", category_id="ProjectSnacks", cost_center_id="cc1", tags={CARD_DIM: "ccard"})
+    assert not a.knows(item)
+    m = a.merged(b)
+    assert m.knows(item)
+    assert [c.id for c in m.categories] == ["ProjectLunch", "ProjectSnacks"]
+    assert [o.id for o in m.tags[CARD_DIM]] == ["ccard", "pers"] and "dim2" in m.tags
+    assert m.currencies == ["AUD", "USD"]
+    assert validate(item, m, DEFAULT) == [e for e in validate(item, m, DEFAULT) if "no longer available" not in e]
+
+
+def test_form_options_asks_for_every_option_perk_allows():
+    from igloo_app.service import PerkService
+
+    class Client:
+        def __init__(self):
+            self.args = None
+
+        def list_tools(self):
+            return [{"name": "expenses_get_expense_form_options", "inputSchema": {"properties": {
+                "expense_id": {"type": "string"}, "limit": {"type": "integer", "maximum": 500}}}}]
+
+        def call_tool(self, name, args):
+            self.args = args
+            return {"structuredContent": {"formOptions": {"tags": {CARD_DIM: [{"id": "a", "name": "A"}]}}}}
+
+    c = Client()
+    fo = PerkService(lambda: c).form_options("E1")
+    assert c.args["limit"] == 500 and c.args["expense_id"] == "E1" and fo.tags[CARD_DIM][0].name == "A"
+
+    class NoSchema(Client):
+        def list_tools(self):
+            raise RuntimeError("no")
+
+    c2 = NoSchema()
+    PerkService(lambda: c2).form_options("E2")
+    assert "limit" not in c2.args   # never send an argument Perk didn't declare
