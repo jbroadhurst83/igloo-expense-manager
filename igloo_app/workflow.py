@@ -299,5 +299,41 @@ class Workflow:
         if item.stage != Stage.PARTICIPANTS_SAVED or item.dirty:
             raise PerkToolError("Save all fields and participants to Perk before submitting.")
         item.last_error = ""
-        self.svc.submit_expense(item.perk_expense_id)
-        self.store.record(item, Stage.SUBMITTED, "submitted")
+        resp = self.svc.submit_expense(item.perk_expense_id)
+        # Only count it as submitted once Perk shows it has left draft (it is with the approver).
+        status = (resp or {}).get("status") if isinstance(resp, dict) else None
+        if not is_submitted_status(status):
+            try:
+                exp = self.svc.get_expense(item.perk_expense_id) or {}
+            except Exception as e:   # noqa: BLE001  (network, session): the submit may have gone through
+                log.debug("submit confirm failed", exc_info=True)
+                item.last_error = (f"Sent to Perk, but couldn't confirm it was submitted ({e}). "
+                                   "Check it in Perk (Open in Perk).")
+                self.store.save_item(item)
+                raise PerkToolError(item.last_error) from e
+            status = exp.get("status")
+        if not is_submitted_status(status):
+            item.last_error = ("Perk still shows this expense as a draft, so it wasn't submitted. "
+                               "Check it in Perk (Open in Perk), then try again.")
+            self.store.record(item, item.stage, f"submit not confirmed: status {status!r}")
+            raise PerkToolError(item.last_error)
+        self.store.record(item, Stage.SUBMITTED, f"submitted: status {status!r}")
+
+
+# Perk expense statuses: 0 = Draft, 1 = Needs revision (both still with the employee). Anything
+# else (in approval, in review, approved, exported...) means Perk has it submitted.
+OPEN_STATUSES = {0, 1}
+
+
+def is_submitted_status(status) -> bool:
+    if status is None or status == "":
+        return False
+    if isinstance(status, str):
+        if status.strip().lstrip("-").isdigit():
+            return int(status) not in OPEN_STATUSES
+        s = status.lower()
+        return not any(w in s for w in ("draft", "revision", "open"))
+    try:
+        return int(status) not in OPEN_STATUSES
+    except (TypeError, ValueError):
+        return False

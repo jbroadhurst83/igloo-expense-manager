@@ -6,6 +6,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+from PySide6 import QtCore  # noqa: E402
 from PySide6.QtGui import QColor, QImage  # noqa: E402
 
 from igloo_app import company  # noqa: E402
@@ -191,3 +192,70 @@ def test_projects_dialog_reguesses_perk_code_while_typing(app, tmp_path):
     d._name_edited("IGV-1127 Monash!")
     assert d.perk.currentData() == "short"
     d.close()
+
+
+def test_status_draft_tick_and_submitted_leaves_list(app, tmp_path, monkeypatch):
+    """Draft once Perk has read it; green tick once Perk saved it; gone (file in Submitted) once submitted."""
+    from igloo_app.models import ExpenseItem, Stage, sha256_file
+    from igloo_app.ui.main_window import SAVED, MainWindow
+
+    class Svc:
+        def __init__(self):
+            self.status = {}
+
+        def recent_open_draft_id(self):
+            return None
+
+        def submit_expense(self, eid):
+            self.status[eid] = 2 if eid != "E3" else 0   # E3: Perk leaves it in draft
+            return {}
+
+        def get_expense(self, eid):
+            return {"id": eid, "status": self.status.get(eid, 0)}
+
+    rec = tmp_path / "receipts"
+    rec.mkdir()
+    store = Store.for_user(tmp_path, "u1")
+    img = QImage(60, 90, QImage.Format.Format_RGB32)
+    stages = [Stage.READ_BY_PERK, Stage.PARTICIPANTS_SAVED, Stage.PARTICIPANTS_SAVED, Stage.SUBMITTED]
+    for i, st in enumerate(stages):
+        img.fill(QColor(20 * i, 0, 0))
+        f = rec / f"r{i}.png"
+        img.save(str(f))
+        it = ExpenseItem(path=str(f), sha256=sha256_file(f), stage=st, perk_expense_id=f"E{i}",
+                         merchant=f"Shop {i}", dirty=st == Stage.READ_BY_PERK, comment="c")
+        store.save_item(it)
+    svc = Svc()
+    w = MainWindow(svc, store, company.load(tmp_path), Participant(email="me@x.com", name="Me"), "Me", lambda: None)
+    # The receipt submitted earlier is not in the main list.
+    assert [it.merchant for it in w.items] == ["Shop 0", "Shop 1", "Shop 2"]
+    status = lambda r: (w.model.item(r, 4).text(), bool(w.model.item(r, 4).data(SAVED)))
+    assert status(0) == ("Draft", False)
+    assert status(1) == ("", True) and status(2) == ("", True)   # green tick
+
+    # Editing a saved receipt turns the tick back into Draft until it is saved again.
+    w.items[1].dirty = True
+    w._refresh_table()
+    assert status(1) == ("Draft", False)
+    w.items[1].dirty = False
+
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "question", lambda *a, **k: QtWidgets.QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *a, **k: warnings.append(a[2]))
+    w._refresh_table()
+    for r in (1, 2):
+        w.model.item(r, 0).setCheckState(QtCore.Qt.CheckState.Checked)
+    svc.status = {}
+    w.items[2].perk_expense_id = "E3"
+    w.submit()
+    assert pump(app, lambda: not w.busy and warnings)
+    # Confirmed by Perk: removed from the list and moved into Submitted.
+    assert [it.merchant for it in w.items] == ["Shop 0", "Shop 2"]
+    moved = next(it for it in w.submitted if it.merchant == "Shop 1")
+    assert moved.stage == Stage.SUBMITTED and os.path.dirname(moved.path).endswith("Submitted")
+    assert os.path.exists(moved.path) and not os.path.exists(rec / "r1.png")
+    # Not confirmed: stays, shows the error, file untouched.
+    left = w.items[1]
+    assert left.stage == Stage.PARTICIPANTS_SAVED and "draft" in left.last_error
+    assert os.path.exists(rec / "r2.png") and "Shop 2" not in warnings[0] and "r2.png" in warnings[0]
+    w.close()

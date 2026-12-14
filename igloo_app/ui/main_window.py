@@ -36,15 +36,28 @@ STAGE_TEXT = {
     Stage.IMPORTED: "Not sent",
     Stage.UPLOAD_REQUESTED: "Uploading…",
     Stage.RECEIPT_UPLOADED: "Perk is reading",
-    Stage.READ_BY_PERK: "Review",
-    Stage.FIELDS_SAVED: "Add participants",
-    Stage.PARTICIPANTS_SAVED: "Saved to Perk",
+    Stage.READ_BY_PERK: "Draft",            # Perk has read it; details are showing
+    Stage.FIELDS_SAVED: "Draft",            # fields saved, participants still to confirm
+    Stage.PARTICIPANTS_SAVED: "Saved",      # drawn as a green tick
+
     Stage.SUBMITTED: "Submitted",
     Stage.AMBIGUOUS: "Check in Perk",
     Stage.ERROR: "Error",
 }
 COLS = ["", "Receipt", "Amount", "Project", "Status"]
 SUBTITLE = Qt.ItemDataRole.UserRole + 1
+SAVED = Qt.ItemDataRole.UserRole + 2   # status cell: Perk confirmed the latest details -> green tick
+
+
+def is_saved(it: ExpenseItem) -> bool:
+    """Perk has confirmed every field and participant, and nothing was changed since."""
+    return it.stage == Stage.PARTICIPANTS_SAVED and not it.dirty and not it.last_error
+
+
+def hidden_from_list(it: ExpenseItem) -> bool:
+    """Submitted receipts leave the main list (their file is in the Submitted folder). One whose
+    file couldn't be moved stays, with the error, so it isn't lost track of."""
+    return it.stage == Stage.SUBMITTED and not it.last_error
 
 
 class TickCell(QStyledItemDelegate):
@@ -122,6 +135,40 @@ class ReceiptCell(QStyledItemDelegate):
         painter.restore()
 
 
+class StatusCell(QStyledItemDelegate):
+    """Status text, or a green tick once Perk has saved the receipt's details."""
+
+    def paint(self, painter, option, index):
+        if not index.data(SAVED):
+            return super().paint(painter, option, index)
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.text = ""
+        opt.widget.style().drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+        n = 20
+        r = option.rect
+        box = QRectF(r.left() + 10, r.center().y() - n / 2 + 1, n, n)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(theme.OK))
+        painter.drawEllipse(box)
+        pen = QPen(QColor("white"), 2.2)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        x, y = box.left(), box.top()
+        painter.drawPolyline([QPointF(x + n * 0.28, y + n * 0.52), QPointF(x + n * 0.44, y + n * 0.67),
+                              QPointF(x + n * 0.73, y + n * 0.36)])
+        painter.restore()
+
+    def sizeHint(self, option, index):
+        sh = super().sizeHint(option, index)
+        if index.data(SAVED):
+            sh.setWidth(max(sh.width(), 44))
+        return sh
+
+
 def short_date(iso: str) -> str:
     import datetime as dt
     try:
@@ -153,7 +200,9 @@ class MainWindow(QMainWindow):
         self.svc, self.store, self.cfg, self.me = service, store, cfg, me
         self.on_sign_out = on_sign_out
         self.wf = Workflow(service, store, cfg, me=me, participants_writer=participants_writer)
-        self.items: list[ExpenseItem] = store.load_items()
+        loaded = store.load_items()
+        self.items: list[ExpenseItem] = [it for it in loaded if not hidden_from_list(it)]
+        self.submitted: list[ExpenseItem] = [it for it in loaded if hidden_from_list(it)]   # kept, not shown
         self.fo: FormOptions | None = store.cached_form_options()
         self.projects = store.load_projects()
         self.busy = False
@@ -243,6 +292,7 @@ class MainWindow(QMainWindow):
         self.table.setItemDelegateForColumn(0, TickCell(self.table))
         self.table.setItemDelegateForColumn(1, ReceiptCell(self.table))
         self.table.setItemDelegateForColumn(2, ReceiptCell(self.table))   # amount, date underneath
+        self.table.setItemDelegateForColumn(4, StatusCell(self.table))    # Draft / green tick
         self.table.selectionModel().currentRowChanged.connect(lambda cur, _: self._select(cur.row()))
         self.model.itemChanged.connect(self._check_changed)
         ll.addWidget(self.table, 1)
@@ -333,16 +383,20 @@ class MainWindow(QMainWindow):
             chk.setCheckable(True)
             chk.setCheckState(Qt.CheckState.Checked if it.id in checked else Qt.CheckState.Unchecked)
             errs = validate(it, self.fo, self.cfg) if it.stage.in_perk else []
+            saved = is_saved(it)
             status = STAGE_TEXT.get(it.stage, it.stage.value)
-            if it.stage == Stage.READ_BY_PERK and not errs:
-                status = "Ready"
+            if it.stage == Stage.PARTICIPANTS_SAVED and not saved:
+                status = "Draft"   # changed since the last save (or not fully confirmed): save again
+            st = QStandardItem("" if saved else status)
+            st.setData(saved, SAVED)
+            tip = {"Draft": "Draft in Perk. Check the details, then Save to Perk.",
+                   "Saved": "Saved to Perk. Ready to submit."}.get(status, status)
             if it.dirty and it.stage in (Stage.FIELDS_SAVED, Stage.PARTICIPANTS_SAVED):
-                status = "Edited"
-            st = QStandardItem(status)
-            st.setToolTip(it.last_error or "; ".join(it.perk_warnings) or status)
-            colour = theme.OK if it.stage in (Stage.PARTICIPANTS_SAVED, Stage.SUBMITTED) and not it.dirty else (
+                tip = "Changed since it was saved. Save to Perk again."
+            st.setToolTip(it.last_error or "; ".join(it.perk_warnings) or tip)
+            colour = theme.OK if saved or it.stage == Stage.SUBMITTED else (
                 theme.ERROR if it.stage in (Stage.ERROR, Stage.AMBIGUOUS) or it.last_error else (
-                    theme.WARN if errs or it.perk_warnings else theme.MUTED))
+                    theme.WARN if errs or it.perk_warnings else (theme.INK if status == "Draft" else theme.MUTED)))
             st.setForeground(QColor(colour))
             row = [chk, self._receipt_cell(it), self._amount_cell(it),
                    QStandardItem(self._project_name(it.project_id)), st]
@@ -510,7 +564,7 @@ class MainWindow(QMainWindow):
         self.uber = UberInbox(
             self.store, self.cfg.uber, self.store.path.parent / "uber-receipts", self.add_paths,
             lambda msg: self.status.showMessage(msg, 10000),
-            lambda: {it.source_key for it in self.items if it.source_key}, self)
+            lambda: {it.source_key for it in self.items + self.submitted if it.source_key}, self)
         self.uber.start()
 
     def uber_settings(self) -> None:
@@ -535,6 +589,7 @@ class MainWindow(QMainWindow):
         if mails and not files:
             return 0
         known = {it.sha256 for it in self.items}
+        done_before = {it.sha256 for it in self.submitted}
         added, dup_local, dup_perk = 0, 0, []
         for f in files:
             try:
@@ -544,6 +599,9 @@ class MainWindow(QMainWindow):
                 continue
             if h in known:
                 dup_local += 1
+                continue
+            if h in done_before:   # already submitted: never back into the list
+                dup_perk.append(os.path.basename(f))
                 continue
             it = ExpenseItem(path=f, sha256=h, base_dir=base.get(f, os.path.dirname(f)))
             existing = self.store.uploaded_expense_for(h)
@@ -731,7 +789,7 @@ class MainWindow(QMainWindow):
         if text:
             self.status.showMessage(text)
 
-    def _run_batch(self, label: str, items: list[ExpenseItem], fn) -> None:
+    def _run_batch(self, label: str, items: list[ExpenseItem], fn, after=None) -> None:
         """Run fn(item) sequentially off the UI thread; one failure never stops the rest."""
         results: list[tuple[ExpenseItem, str]] = []
 
@@ -758,8 +816,9 @@ class MainWindow(QMainWindow):
             self._refresh_table(self.table.currentIndex().row())
             self.form.set_options(self.fo)   # first upload may have just loaded the dropdowns
             self._select(self.table.currentIndex().row())   # files may have moved into project folders
+            note = after() if after else None   # e.g. submitted receipts leave the list
             fails = [f"• {it.file_name}: {err}" for it, err in res if err]
-            msg = f"{label}: {ok} of {len(res)} completed."
+            msg = note or f"{label}: {ok} of {len(res)} completed."
             if fails:
                 QMessageBox.warning(self, label, msg + "\n\n" + "\n".join(fails[:15]))
             else:
@@ -829,14 +888,29 @@ class MainWindow(QMainWindow):
                 != QMessageBox.StandardButton.Yes:
             return
         def step(it):
-            self.wf.submit(it)
+            self.wf.submit(it)   # raises unless Perk confirms it is submitted for review
             if self._moving():
                 err = projects.file_as_submitted(it)
-                if err:
-                    it.perk_warnings.append(err)
+                if err:   # stays in the list, flagged, so the file isn't lost track of
+                    it.last_error = f"Submitted in Perk. {err}"
             self.store.save_item(it)
 
-        self._run_batch("Submit", items, step)
+        self._run_batch("Submit", items, step, after=self._drop_submitted)
+
+    def _drop_submitted(self) -> str | None:
+        """Receipts Perk confirmed as submitted leave the main list."""
+        gone = [it for it in self.items if hidden_from_list(it)]
+        if not gone:
+            return None
+        cur = self.items[self.table.currentIndex().row()] if 0 <= self.table.currentIndex().row() < len(self.items) else None
+        for it in gone:
+            self.items.remove(it)
+            self.submitted.append(it)
+        keep = self.items.index(cur) if cur in self.items else None
+        self._refresh_table(keep)
+        self._select(keep if keep is not None else -1)
+        where = " and moved to the Submitted folder" if self._moving() else ""
+        return f"{len(gone)} receipt(s) submitted for approval{where}."
 
     # ------------------------------------------------------------------ other screens
     def show_history(self) -> None:
