@@ -5,7 +5,7 @@ import pytest
 
 from igloo_app import categorise
 from igloo_app.company import DEFAULT
-from igloo_app.models import ExpenseItem, FormOptions, Option, Participant, Preset, Stage, sha256_file
+from igloo_app.models import ExpenseItem, FormOptions, Option, Participant, Stage, sha256_file
 from igloo_app.service import PerkToolError, parse_form_options
 from igloo_app.store import Store, merchant_key
 from igloo_app.validation import validate
@@ -180,14 +180,12 @@ def test_validation_messages():
         assert frag in errs
 
 
-def test_store_roundtrip_and_presets(tmp_path):
+def test_store_roundtrip(tmp_path):
     s = Store.for_user(tmp_path, "1656781")
     it = ExpenseItem(path="a.pdf", sha256="h", participants=[Participant(email="a@b.c")], stage=Stage.FIELDS_SAVED)
     s.save_item(it)
     back = s.load_items()[0]
     assert back.stage == Stage.FIELDS_SAVED and back.participants[0].email == "a@b.c"
-    s.save_preset(Preset(name="Sydney install", tags={CARD_DIM: "ccard"}, participants=[Participant(email="p@x")]))
-    assert s.load_presets()[0].participants[0].email == "p@x"
     assert (tmp_path / "users" / "1656781" / "expenses.db").exists()
 
 

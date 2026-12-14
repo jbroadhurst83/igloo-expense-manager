@@ -154,17 +154,6 @@ class FormOptions:
         )
 
 
-@dataclass
-class Preset:
-    name: str
-    category_id: str = ""
-    cost_center_id: str = ""
-    tags: dict[str, str] = field(default_factory=dict)
-    comment: str = ""
-    participants: list[Participant] = field(default_factory=list)
-    id: str = field(default_factory=lambda: uuid.uuid4().hex)
-
-
 def sha256_file(path: str | Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:

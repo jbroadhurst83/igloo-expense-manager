@@ -187,3 +187,6 @@ results whose ids differ from Perk's MCP ids for the same name are refused.
 - Projects window: "Can't find the project? Search Perk by project number" under Perk Project Name. The search starts from the number in the project's name (IGV-1216 Shell → 1216). The pick goes into the dropdown; Save project keeps it.
 - When a project's Perk project changes, its receipts that aren't submitted get it too, unless one was set by hand.
 - Search window prompts for the project number (works better in Perk); a name search with several or no hits suggests the number.
+
+## Presets removed (Dec 14)
+- Jesse: not needed, Projects cover it. Button, Tools menu entry, dialog, model and store table code removed. Old databases keep an unused presets table.

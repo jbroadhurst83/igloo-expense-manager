@@ -17,7 +17,7 @@
 ```
 Import (local)  ->  Read with Perk  ->  Review & bulk edit  ->  Save to Perk  ->  (optional) Submit
  files, hash,        receipt_upload       live dropdowns,         update_expense     submit_expense
- duplicate check     + signed PUT         presets, validation     + participants
+ duplicate check     + signed PUT         projects, validation    + participants
                      -> draft + OCR                               (web form)
 ```
 
@@ -58,9 +58,9 @@ participants_saved → submitted`, plus `error` / `ambiguous`.
 | Path | Role |
 |---|---|
 | `igloo_perk/` | Auth (OAuth/PKCE/DCR), token store, MCP client, web participants step |
-| `igloo_app/models.py` | Expense item, form options, presets |
+| `igloo_app/models.py` | Expense item, form options |
 | `igloo_app/company.py` | Tag-field config (labels ↔ dimension ids) |
-| `igloo_app/store.py` | Per-user SQLite: items, ledger, preferences, presets, colleagues |
+| `igloo_app/store.py` | Per-user SQLite: items, ledger, preferences, projects, colleagues |
 | `igloo_app/service.py` | High-level Perk operations over MCP |
 | `igloo_app/workflow.py` | Read-with-Perk / Save-to-Perk engines with ledger |
 | `igloo_app/validation.py`, `categorise.py` | Pre-upload checks, category suggestions |

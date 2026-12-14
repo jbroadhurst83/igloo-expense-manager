@@ -605,3 +605,12 @@ def test_projects_window_searches_perk_and_passes_project_to_receipts(app, tmp_p
     assert it.tags[dim] == "p1216" and it.dirty
     assert {o.id for o in w.fo.tags[dim]} >= {"p1216"}   # kept in the receipt dropdown too
     w.close()
+
+
+def test_presets_are_gone(app, tmp_path):
+    """Projects cover what Presets did: no Presets button or menu entry."""
+    from PySide6.QtWidgets import QPushButton
+    w, store, dim = _search_window(tmp_path, None)
+    assert not [b for b in w.findChildren(QPushButton) if "Preset" in b.text()]
+    assert not [a for a in w.menuBar().findChildren(type(w.menuBar().actions()[0])) if "Preset" in a.text()]
+    w.close()

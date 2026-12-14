@@ -107,7 +107,7 @@ Double-click `run-app.bat` (needs Python 3.10+ for now; the final release is a s
 1. **Sign in with Perk** in your browser (SSO and MFA as usual). The app never sees your password.
 2. **Import a Receipt** or **Add Folder** (or drag and drop). Duplicates are skipped by file fingerprint.
 3. **Read Receipts** creates one *draft* per receipt; Perk reads merchant, date, amount and GST.
-4. Review each draft in the three-panel window, or tick several and use **Bulk edit** / **Presets**.
+4. Review each draft in the three-panel window, or tick several and use **Bulk edit**. Use **Projects** to set a trip's Perk project and comment for every receipt in its dates.
    Category, cost object and the Igloo tag dropdowns are loaded live from Perk.
 5. **Save to Perk** writes your fields, then adds participants through Perk's own web form
    (Edge, your normal Perk sign-in) and checks them via Perk's API. Nothing is submitted

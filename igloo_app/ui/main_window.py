@@ -23,7 +23,7 @@ from ..store import UNCONFIRMED, Store
 from ..validation import validate
 from ..workflow import DuplicateReceipt, Workflow
 from . import theme, worker
-from .dialogs import FieldPicker, PresetsDialog, apply_values, preset_values, stale_preset_values
+from .dialogs import FieldPicker, apply_values
 from .form import ExpenseForm
 from .preview import ReceiptPreview
 from .projects_dialog import MOVE_KEY, ProjectsDialog
@@ -239,22 +239,6 @@ def short_date(iso: str) -> str:
         return ""
 
 
-def usable_preset_values(p, fo: FormOptions | None) -> dict:
-    """Preset values minus any that Perk no longer offers."""
-    vals = preset_values(p)
-    if not fo:
-        return vals
-    if "category" in vals and fo.categories and not fo.name_of("categories", vals["category"]):
-        vals.pop("category")
-    if "cost" in vals and fo.cost_objects and not fo.name_of("cost_objects", vals["cost"]):
-        vals.pop("cost")
-    for k in [k for k in vals if k.startswith("tag:")]:
-        d = k[4:]
-        if fo.tags.get(d) and not fo.name_of("tag", vals[k], d):
-            vals.pop(k)
-    return vals
-
-
 class MainWindow(QMainWindow):
     def __init__(self, service: PerkService, store: Store, cfg: CompanyConfig, me: Participant,
                  user_label: str, on_sign_out, participants_writer=None, tag_searcher=None):
@@ -304,7 +288,7 @@ class MainWindow(QMainWindow):
         t = mb.addMenu("&Tools")
         for text, fn in (("Projects (travel dates)…", self.edit_projects), ("Phone receipts folder…", self.choose_phone_folder),
                          ("Uber receipts…", self.uber_settings),
-                         ("Presets…", self.presets), ("Refresh Perk dropdowns", lambda: self.refresh_options(manual=True)),
+                         ("Refresh Perk dropdowns", lambda: self.refresh_options(manual=True)),
                          ("Search Perk projects…", self.search_perk_projects),
                          ("Connection diagnostics", self.diagnostics)):
             a = QAction(text, self)
@@ -412,8 +396,6 @@ class MainWindow(QMainWindow):
         self.b_projects = QPushButton("Projects…")
         self.b_projects.setToolTip("Your trips: name and travel dates. Receipts in those dates are assigned automatically.")
         self.b_projects.clicked.connect(self.edit_projects)
-        self.b_preset = QPushButton("Presets…")
-        self.b_preset.clicked.connect(self.presets)
         self.b_save_local = QPushButton("Save locally")
         self.b_save_local.clicked.connect(self.save_local)
         self.b_read = QPushButton("Read Receipts", objectName="Primary")
@@ -424,7 +406,7 @@ class MainWindow(QMainWindow):
         self.b_save.clicked.connect(self.save_to_perk)
         self.b_submit = QPushButton("Submit for approval…")
         self.b_submit.clicked.connect(self.submit)
-        for b in (self.b_projects, self.b_bulk, self.b_preset, self.b_save_local, self.b_read, self.b_save, self.b_submit):
+        for b in (self.b_projects, self.b_bulk, self.b_save_local, self.b_read, self.b_save, self.b_submit):
             bl.addWidget(b)
 
         # Brand bar: Igloo mark + product name, signed-in user on the right.
@@ -839,21 +821,6 @@ class MainWindow(QMainWindow):
             self._refresh_table(self.table.currentIndex().row())
             self.form.load(self.form.item)
 
-    def presets(self) -> None:
-        dlg = PresetsDialog(self.cfg, self.fo, self.store)
-        if dlg.exec() and dlg.applied:
-            targets = [t for t in self.target_items() if t.stage != Stage.SUBMITTED]
-            stale = stale_preset_values(dlg.applied, self.fo)
-            if stale:
-                QMessageBox.warning(self, "Preset out of date",
-                                    "This preset uses values Perk no longer offers: " + ", ".join(stale) +
-                                    ". Those fields were skipped; edit the preset to fix them.")
-            vals = usable_preset_values(dlg.applied, self.fo)
-            apply_values(targets, vals)
-            self.store.save_items(targets)
-            self._refresh_table(self.table.currentIndex().row())
-            self.form.load(self.form.item)
-
     # ------------------------------------------------------------------ projects
     def _moving(self) -> bool:
         return bool(self.store.get(MOVE_KEY, True))
@@ -1086,7 +1053,7 @@ class MainWindow(QMainWindow):
     def _set_busy(self, busy: bool, text: str = "") -> None:
         self.busy = busy
         # Nothing may change the receipts while Perk calls are running.
-        for w in (self.b_read, self.b_save, self.b_submit, self.b_bulk, self.b_preset, self.b_projects, self.b_save_local, self.b_imp, self.b_dir,
+        for w in (self.b_read, self.b_save, self.b_submit, self.b_bulk, self.b_projects, self.b_save_local, self.b_imp, self.b_dir,
                   self.b_rm, self.form, self.menuBar()):
             w.setEnabled(not busy)
         self.setAcceptDrops(not busy)

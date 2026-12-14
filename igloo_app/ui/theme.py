@@ -107,7 +107,7 @@ QPushButton#CalendarToday {{ border: none; background: transparent; color: {BLUE
     padding: 2px 4px; min-height: 0; }}
 QPushButton#CalendarToday:hover {{ text-decoration: underline; color: {BLUE_DARK}; }}
 
-/* Lists (projects, presets) */
+/* Lists (projects) */
 QListWidget#CardList {{ background: transparent; border: none; outline: 0; }}
 QListWidget#CardList::item {{ background: white; border: 1px solid {LINE}; border-radius: 8px; margin: 0 0 6px 0; }}
 QListWidget#CardList::item:hover {{ border-color: {BLUE_LIGHT}; }}
