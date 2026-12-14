@@ -157,12 +157,24 @@ def search_options(page, label: str, query: str, settle_ms: int = 900, response_
     return last
 
 
+def matching(names: list[str], query: str) -> list[str]:
+    """Only the options that contain the keyword. Perk's dropdown also keeps recently used options at the top
+    whatever you type, so those are dropped. Dashes and spaces are ignored: "IGV-1216" finds "IGV1216 Shell".
+    If nothing contains it (Perk matched on something else), Perk's own results are kept."""
+    squash = lambda t: re.sub(r"[\s\-_./]", "", t.lower())
+    q = squash(query)
+    hits = [n for n in names if q and q in squash(n)]
+    return hits or names
+
+
 def search_tag_options(expense_url: str, query: str, label: str = "Project Name", channel: str = "msedge") -> WebTagResult:
     """Perk's own search in the dropdown: every option matching query, with ids. Read-only.
     Runs hidden first; opens a window only if Perk wants you to sign in."""
     res = _run(expense_url, label, lambda page: search_options(page, label, query), headless=True, channel=channel)
     if res.notes and "sign-in" in res.notes[0]:
         res = _run(expense_url, label, lambda page: search_options(page, label, query), headless=False, channel=channel)
+    res.names = matching(res.names, query)
+    res.ids = {n: i for n, i in res.ids.items() if n in res.names}
     return res
 
 

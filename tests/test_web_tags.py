@@ -84,3 +84,12 @@ def test_search_like_a_person_types(tmp_path):
     assert names == ["IGV1216 Shell"]
     ids, _ = match_ids(names, docs)
     assert ids == {"IGV1216 Shell": "opt-40"}
+
+
+def test_only_results_containing_the_keyword():
+    from igloo_perk.web_tags import matching
+    shown = ["MK153 Integrate 2026", "IGV1146 Mount Gambier Tech College", "IGV1216 Shell"]   # recent ones pinned on top
+    assert matching(shown, "1216") == ["IGV1216 Shell"]
+    assert matching(shown, "IGV-1216") == ["IGV1216 Shell"]
+    assert matching(shown, "shell") == ["IGV1216 Shell"]
+    assert matching(["IGV1216 Shell"], "Royal Dutch") == ["IGV1216 Shell"]   # Perk matched something else: keep it
