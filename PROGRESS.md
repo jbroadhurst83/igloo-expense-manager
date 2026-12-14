@@ -129,3 +129,10 @@ Read-only probe on the test draft (Edge, persistent profile, Jesse signed in onc
   list (kept in the local database, so it's never re-imported). If Perk still shows a draft, or the file can't be moved,
   the receipt stays in the list with the error.
 - Assumption to confirm live: Perk's numeric status for "In approval" is 2 or above (0 = Draft, 1 = Needs revision).
+
+## Working indicator (2026-12-14)
+
+While Read Receipts, Save to Perk or Submit runs, the totals in the bottom bar are replaced by a spinning ring and
+"Perk is reading your receipts… 2 of 5 · <receipt> · 0:42" (elapsed time ticks every second). The receipt being
+worked on shows a spinner with "Reading… / Saving… / Submitting…", the ones still to do show "Waiting…", and each
+receipt's details appear in the list as soon as Perk finishes it. The cursor shows the busy arrow.

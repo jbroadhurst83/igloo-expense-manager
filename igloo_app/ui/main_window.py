@@ -9,7 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QFileSystemWatcher, QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QFont, QFontMetrics, QPainter, QPen, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
+    QAbstractItemView, QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
     QMessageBox, QPushButton, QSizePolicy, QSplitter, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableView, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -27,6 +27,7 @@ from .dialogs import FieldPicker, PresetsDialog, apply_values, preset_values, st
 from .form import ExpenseForm
 from .preview import ReceiptPreview
 from .projects_dialog import MOVE_KEY, ProjectsDialog
+from .spinner import FRAME_MS, BusyBar, paint_spinner
 from .uber_dialog import UberDialog
 from .uber_inbox import UberInbox
 
@@ -47,6 +48,14 @@ STAGE_TEXT = {
 COLS = ["", "Receipt", "Amount", "Project", "Status"]
 SUBTITLE = Qt.ItemDataRole.UserRole + 1
 SAVED = Qt.ItemDataRole.UserRole + 2   # status cell: Perk confirmed the latest details -> green tick
+BUSY = Qt.ItemDataRole.UserRole + 3    # status cell: "active" (Perk working on it now) or "queued"
+
+# Perk actions: what the bottom bar says while they run, and what the receipt being worked on shows.
+BUSY_TEXT = {
+    "Read Receipts": ("Perk is reading your receipts", "Reading…"),
+    "Save to Perk": ("Saving to Perk", "Saving…"),
+    "Submit": ("Submitting to Perk", "Submitting…"),
+}
 
 
 def is_saved(it: ExpenseItem) -> bool:
@@ -139,6 +148,20 @@ class StatusCell(QStyledItemDelegate):
     """Status text, or a green tick once Perk has saved the receipt's details."""
 
     def paint(self, painter, option, index):
+        if index.data(BUSY) == "active":   # spinning ring + "Reading…"
+            opt = QStyleOptionViewItem(option)
+            self.initStyleOption(opt, index)
+            text = opt.text
+            opt.text = ""
+            opt.widget.style().drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+            r = option.rect
+            n = 16
+            paint_spinner(painter, QRectF(r.left() + 8, r.center().y() - n / 2 + 1, n, n), width=2.2)
+            painter.save()
+            painter.setPen(QColor(theme.BLUE))
+            painter.drawText(r.adjusted(8 + n + 6, 0, -4, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
+            painter.restore()
+            return
         if not index.data(SAVED):
             return super().paint(painter, option, index)
         opt = QStyleOptionViewItem(option)
@@ -164,6 +187,8 @@ class StatusCell(QStyledItemDelegate):
 
     def sizeHint(self, option, index):
         sh = super().sizeHint(option, index)
+        if index.data(BUSY) == "active":
+            sh.setWidth(sh.width() + 30)
         if index.data(SAVED):
             sh.setWidth(max(sh.width(), 44))
         return sh
@@ -206,6 +231,8 @@ class MainWindow(QMainWindow):
         self.fo: FormOptions | None = store.cached_form_options()
         self.projects = store.load_projects()
         self.busy = False
+        self._progress: dict[str, str] = {}   # item id -> "active" / "queued" while a Perk action runs
+        self._busy_label = ""
         self.setWindowTitle("Igloo Expense Manager")
         self.resize(1440, 880)
         self.setAcceptDrops(True)
@@ -327,6 +354,11 @@ class MainWindow(QMainWindow):
         self.summary.setMinimumWidth(0)   # long totals mustn't force the window wider than the screen
         self.summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         bl.addWidget(self.summary, 1)
+        self.busybar = BusyBar()   # replaces the totals while Perk is working
+        bl.addWidget(self.busybar, 1)
+        self._row_anim = QTimer(self)   # turns the spinner in the receipt being worked on
+        self._row_anim.setInterval(FRAME_MS)
+        self._row_anim.timeout.connect(self.table.viewport().update)
         self.b_bulk = QPushButton("Bulk edit…")
         self.b_bulk.clicked.connect(self.bulk_edit)
         self.b_projects = QPushButton("Projects…")
@@ -402,6 +434,13 @@ class MainWindow(QMainWindow):
 
     def _status_cell(self, it: ExpenseItem, errs: list[str] | None = None) -> QStandardItem:
         """Draft / green tick / other stage text, coloured, with the details in the tooltip."""
+        busy = self._progress.get(it.id)
+        if busy:   # Perk is working on it (or it's next in line)
+            st = QStandardItem(BUSY_TEXT.get(self._busy_label, ("", "Working…"))[1] if busy == "active" else "Waiting…")
+            st.setData(busy, BUSY)
+            st.setForeground(QColor(theme.BLUE if busy == "active" else theme.MUTED))
+            st.setToolTip("Perk is working on this receipt" if busy == "active" else "Waiting its turn")
+            return st
         if errs is None:
             errs = validate(it, self.fo, self.cfg) if it.stage.in_perk else []
         saved = is_saved(it)
@@ -461,6 +500,14 @@ class MainWindow(QMainWindow):
 
     def _item_edited(self, it: ExpenseItem) -> None:
         self.store.save_item(it)
+        self._update_cells(it)
+        self._update_status(it)   # an edit after saving turns the green tick back into Draft
+        self._update_summary()
+
+    def _update_cells(self, it: ExpenseItem) -> None:
+        """Redraw one receipt's merchant / file name and amount / date cells in place."""
+        if it not in self.items:
+            return
         r = self.items.index(it)
         cell = self._receipt_cell(it)
         self.model.item(r, 1).setText(cell.text())
@@ -468,13 +515,22 @@ class MainWindow(QMainWindow):
         cell = self._amount_cell(it)
         self.model.item(r, 2).setText(cell.text())
         self.model.item(r, 2).setData(cell.data(SUBTITLE), SUBTITLE)
-        st = self._status_cell(it)   # an edit after saving turns the green tick back into Draft
+
+    def _update_status(self, it: ExpenseItem) -> None:
+        """Redraw one receipt's status cell in place."""
+        if it not in self.items:
+            return
+        r = self.items.index(it)
         cur = self.model.item(r, 4)
+        if cur is None:
+            return
+        st = self._status_cell(it)
         cur.setText(st.text())
         cur.setData(st.data(SAVED), SAVED)
+        cur.setData(st.data(BUSY), BUSY)
         cur.setToolTip(st.toolTip())
         cur.setForeground(st.foreground())
-        self._update_summary()
+        self.table.resizeColumnToContents(4)
 
     def _update_summary(self) -> None:
         totals = defaultdict(float)
@@ -799,15 +855,29 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(not busy)
         self.form.locked = busy
         self.form.load(self.form.item)   # re-applies the lock and read-only rules
-        if text:
+        if busy:
+            self.summary.hide()
+            self.busybar.start(text or "Working with Perk…")
+            self._row_anim.start()
+            QApplication.setOverrideCursor(Qt.CursorShape.BusyCursor)   # arrow + spinner: still usable
+        else:
+            self.busybar.stop()
+            self._row_anim.stop()
+            self.summary.show()
+            if QApplication.overrideCursor():
+                QApplication.restoreOverrideCursor()
+        if busy:
+            self.status.clearMessage()   # the bar above says what's happening
+        elif text:
             self.status.showMessage(text)
 
     def _run_batch(self, label: str, items: list[ExpenseItem], fn, after=None) -> None:
         """Run fn(item) sequentially off the UI thread; one failure never stops the rest."""
         results: list[tuple[ExpenseItem, str]] = []
 
-        def job():
+        def job(progress):
             for i, it in enumerate(items, 1):
+                progress(("start", i, it))
                 try:
                     fn(it)
                     # Some steps finish but leave work outstanding (e.g. participants not verified).
@@ -821,10 +891,28 @@ class MainWindow(QMainWindow):
                     it.last_error = it.last_error or str(e)
                     self.store.save_item(it)
                     results.append((it, str(e)))
+                progress(("end", i, it))
             return results
 
-        def done(res):
+        title, _ = BUSY_TEXT.get(label, (label, ""))
+
+        def step_progress(ev):
+            kind, i, it = ev
+            if kind == "start":
+                self._progress[it.id] = "active"
+                who = it.merchant or it.file_name
+                self.busybar.set_text(f"{title}… {i} of {len(items)}" + (f" · {who}" if len(items) > 1 else ""))
+            else:
+                self._progress.pop(it.id, None)
+                self._update_cells(it)   # what Perk read shows as soon as each receipt is done
+            self._update_status(it)
+
+        def finish():
+            self._progress.clear()
             self._set_busy(False)
+
+        def done(res):
+            finish()
             ok = sum(1 for _, err in res if not err)
             self._refresh_table(self.table.currentIndex().row())
             self.form.set_options(self.fo)   # first upload may have just loaded the dropdowns
@@ -837,8 +925,14 @@ class MainWindow(QMainWindow):
             else:
                 self.status.showMessage(msg, 8000)
 
-        self._set_busy(True, f"{label}…")
-        worker.run(job, on_done=done, on_failed=lambda e: (self._set_busy(False), QMessageBox.critical(self, label, str(e))))
+        self._busy_label = label
+        self._progress = {it.id: "queued" for it in items}
+        for it in items:
+            self._update_status(it)
+        self._set_busy(True, f"{title}…")
+        worker.run(job, on_done=done, on_progress=step_progress,
+                   on_failed=lambda e: (finish(), self._refresh_table(self.table.currentIndex().row()),
+                                        QMessageBox.critical(self, label, str(e))))
 
     def send_to_perk(self) -> None:
         pool = self.checked_items() or self.items

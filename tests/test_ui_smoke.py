@@ -287,3 +287,35 @@ def test_submitted_receipt_whose_file_is_gone_stays_listed(app, tmp_path, monkey
     assert [it.merchant for it in w.items] == ["Shop"]
     assert w.items[0].stage == Stage.SUBMITTED and "Couldn't find the receipt file" in w.items[0].last_error
     w.close()
+
+
+def test_busy_indicator_while_perk_works(app, tmp_path, monkeypatch):
+    """Spinner + 'n of m' in the bottom bar and on the receipt Perk is working on; gone when done."""
+    import threading
+    from igloo_app.models import ExpenseItem, Stage
+    from igloo_app.ui.main_window import BUSY, MainWindow
+
+    gate = threading.Event()
+
+    class Svc:
+        def recent_open_draft_id(self):
+            return None
+
+    store = Store.for_user(tmp_path, "u1")
+    for i in range(3):
+        store.save_item(ExpenseItem(path=str(tmp_path / f"r{i}.png"), sha256=str(i), stage=Stage.READ_BY_PERK,
+                                    perk_expense_id=f"E{i}", merchant=f"Shop {i}"))
+    w = MainWindow(Svc(), store, company.load(tmp_path), Participant(email="me@x.com", name="Me"), "Me", lambda: None)
+    w._run_batch("Save to Perk", list(w.items), lambda it: gate.wait(3))
+    busy = lambda r: (w.model.item(r, 4).text(), w.model.item(r, 4).data(BUSY))
+    assert pump(app, lambda: busy(0) == ("Saving…", "active"))
+    assert busy(1) == ("Waiting…", "queued") and busy(2) == ("Waiting…", "queued")
+    assert w.busybar.isVisibleTo(w) and w.busybar.spinner.spinning and not w.summary.isVisibleTo(w)
+    assert "Saving to Perk… 1 of 3" in w.busybar.label.text() and "Shop 0" in w.busybar.label.text()
+    assert not w.b_save.isEnabled()
+    gate.set()
+    assert pump(app, lambda: not w.busy)
+    assert all(w.model.item(r, 4).data(BUSY) is None for r in range(3))
+    assert not w.busybar.isVisibleTo(w) and not w.busybar.spinner.spinning and w.summary.isVisibleTo(w)
+    assert QtWidgets.QApplication.overrideCursor() is None
+    w.close()
