@@ -403,8 +403,6 @@ class MainWindow(QMainWindow):
         self.b_projects = QPushButton("Projects…")
         self.b_projects.setToolTip("Your trips: name and travel dates. Receipts in those dates are assigned automatically.")
         self.b_projects.clicked.connect(self.edit_projects)
-        self.b_save_local = QPushButton("Save locally")
-        self.b_save_local.clicked.connect(self.save_local)
         self.b_read = QPushButton("Read Receipts", objectName="Primary")
         self.b_read.setToolTip("Upload receipts. Perk creates a draft for each and reads the details.")
         self.b_read.clicked.connect(self.send_to_perk)
@@ -413,7 +411,7 @@ class MainWindow(QMainWindow):
         self.b_save.clicked.connect(self.save_to_perk)
         self.b_submit = QPushButton("Submit for approval…", objectName="Submit")   # green: the final step
         self.b_submit.clicked.connect(self.submit)
-        for b in (self.b_projects, self.b_bulk, self.b_save_local, self.b_read, self.b_save, self.b_submit):
+        for b in (self.b_projects, self.b_bulk, self.b_read, self.b_save, self.b_submit):
             bl.addWidget(b)
 
         # Brand bar: Igloo mark + product name, signed-in user on the right.
@@ -932,10 +930,6 @@ class MainWindow(QMainWindow):
         if n:
             self.notify(f"Updated {n} receipt(s) from your projects (by receipt date).")
 
-    def save_local(self) -> None:
-        self.store.save_items(self.items)
-        self.notify("Saved on this computer.")
-
     # ------------------------------------------------------------------ Perk
     def _expense_ids_for_options(self) -> list[str]:
         """The Perk drafts in the list: each can offer its own categories."""
@@ -1099,7 +1093,7 @@ class MainWindow(QMainWindow):
     def _set_busy(self, busy: bool, text: str = "") -> None:
         self.busy = busy
         # Nothing may change the receipts while Perk calls are running.
-        for w in (self.b_read, self.b_save, self.b_submit, self.b_bulk, self.b_projects, self.b_save_local, self.b_imp, self.b_dir,
+        for w in (self.b_read, self.b_save, self.b_submit, self.b_bulk, self.b_projects, self.b_imp, self.b_dir,
                   self.b_rm, self.form, self.menuBar()):
             w.setEnabled(not busy)
         self.setAcceptDrops(not busy)

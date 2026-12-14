@@ -199,3 +199,6 @@ results whose ids differ from Perk's MCP ids for the same name are refused.
 
 ## Open receipts folder (Dec 14)
 - File › Open receipts folder: lists the folders receipts are filed under (phone folder first, then import folders by receipt count), plus the selected receipt's own folder. Opens in Explorer. Project and Submitted subfolders are inside.
+
+## Save locally removed (Dec 14)
+- Jesse: not needed. Every form edit is saved to the per-user database as it happens (form.changed -> store.save_item), and everything is saved again on close; test covers it.

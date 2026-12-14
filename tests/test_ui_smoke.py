@@ -640,3 +640,18 @@ def test_open_receipts_folder_menu(app, tmp_path, monkeypatch):
     assert opened == [str(tmp_path)]
     assert "Open receipts folder" in [a.text() for a in w.menuBar().actions()[0].menu().actions()]
     w.close()
+
+
+def test_edits_save_automatically_without_a_save_button(app, tmp_path):
+    """No Save locally button: every change in the form is already stored on this computer."""
+    from PySide6.QtWidgets import QPushButton
+    w, store, dim = _search_window(tmp_path, None)
+    assert not [b for b in w.findChildren(QPushButton) if "locally" in b.text()]
+    it = w.items[0]
+    w.form.load(it)
+    w.form.comment.setPlainText("Client dinner")
+    w.form.merchant.setText("Eat House Pty")
+    w.form.merchant.textEdited.emit("Eat House Pty")
+    back = next(x for x in store.load_items() if x.id == it.id)
+    assert back.comment == "Client dinner" and back.merchant == "Eat House Pty"
+    w.close()
