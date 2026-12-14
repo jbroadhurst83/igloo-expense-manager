@@ -383,21 +383,7 @@ class MainWindow(QMainWindow):
             chk.setCheckable(True)
             chk.setCheckState(Qt.CheckState.Checked if it.id in checked else Qt.CheckState.Unchecked)
             errs = validate(it, self.fo, self.cfg) if it.stage.in_perk else []
-            saved = is_saved(it)
-            status = STAGE_TEXT.get(it.stage, it.stage.value)
-            if it.stage == Stage.PARTICIPANTS_SAVED and not saved:
-                status = "Draft"   # changed since the last save (or not fully confirmed): save again
-            st = QStandardItem("" if saved else status)
-            st.setData(saved, SAVED)
-            tip = {"Draft": "Draft in Perk. Check the details, then Save to Perk.",
-                   "Saved": "Saved to Perk. Ready to submit."}.get(status, status)
-            if it.dirty and it.stage in (Stage.FIELDS_SAVED, Stage.PARTICIPANTS_SAVED):
-                tip = "Changed since it was saved. Save to Perk again."
-            st.setToolTip(it.last_error or "; ".join(it.perk_warnings) or tip)
-            colour = theme.OK if saved or it.stage == Stage.SUBMITTED else (
-                theme.ERROR if it.stage in (Stage.ERROR, Stage.AMBIGUOUS) or it.last_error else (
-                    theme.WARN if errs or it.perk_warnings else (theme.INK if status == "Draft" else theme.MUTED)))
-            st.setForeground(QColor(colour))
+            st = self._status_cell(it, errs)
             row = [chk, self._receipt_cell(it), self._amount_cell(it),
                    QStandardItem(self._project_name(it.project_id)), st]
             for c in row[1:]:
@@ -413,6 +399,27 @@ class MainWindow(QMainWindow):
         if keep_row is not None and 0 <= keep_row < len(self.items):
             self.table.selectRow(keep_row)
         self._update_summary()
+
+    def _status_cell(self, it: ExpenseItem, errs: list[str] | None = None) -> QStandardItem:
+        """Draft / green tick / other stage text, coloured, with the details in the tooltip."""
+        if errs is None:
+            errs = validate(it, self.fo, self.cfg) if it.stage.in_perk else []
+        saved = is_saved(it)
+        status = STAGE_TEXT.get(it.stage, it.stage.value)
+        if it.stage == Stage.PARTICIPANTS_SAVED and not saved:
+            status = "Draft"   # changed since the last save (or not fully confirmed): save again
+        st = QStandardItem("" if saved else status)
+        st.setData(saved, SAVED)
+        tip = {"Draft": "Draft in Perk. Check the details, then Save to Perk.",
+               "Saved": "Saved to Perk. Ready to submit."}.get(status, status)
+        if it.dirty and it.stage in (Stage.FIELDS_SAVED, Stage.PARTICIPANTS_SAVED):
+            tip = "Changed since it was saved. Save to Perk again."
+        st.setToolTip(it.last_error or "; ".join(it.perk_warnings) or tip)
+        colour = theme.OK if saved or it.stage == Stage.SUBMITTED else (
+            theme.ERROR if it.stage in (Stage.ERROR, Stage.AMBIGUOUS) or it.last_error else (
+                theme.WARN if errs or it.perk_warnings else (theme.INK if status == "Draft" else theme.MUTED)))
+        st.setForeground(QColor(colour))
+        return st
 
     @staticmethod
     def _receipt_cell(it: ExpenseItem) -> QStandardItem:
@@ -461,6 +468,12 @@ class MainWindow(QMainWindow):
         cell = self._amount_cell(it)
         self.model.item(r, 2).setText(cell.text())
         self.model.item(r, 2).setData(cell.data(SUBTITLE), SUBTITLE)
+        st = self._status_cell(it)   # an edit after saving turns the green tick back into Draft
+        cur = self.model.item(r, 4)
+        cur.setText(st.text())
+        cur.setData(st.data(SAVED), SAVED)
+        cur.setToolTip(st.toolTip())
+        cur.setForeground(st.foreground())
         self._update_summary()
 
     def _update_summary(self) -> None:

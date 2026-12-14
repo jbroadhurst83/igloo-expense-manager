@@ -234,10 +234,12 @@ def test_status_draft_tick_and_submitted_leaves_list(app, tmp_path, monkeypatch)
     assert status(1) == ("", True) and status(2) == ("", True)   # green tick
 
     # Editing a saved receipt turns the tick back into Draft until it is saved again.
-    w.items[1].dirty = True
-    w._refresh_table()
-    assert status(1) == ("Draft", False)
+    w.table.selectRow(1)
+    app.processEvents()
+    w.form.comment.setPlainText("changed")   # a real edit in the details panel
+    assert w.items[1].dirty and status(1) == ("Draft", False)
     w.items[1].dirty = False
+    w.items[1].comment = "c"
 
     warnings = []
     monkeypatch.setattr(QtWidgets.QMessageBox, "question", lambda *a, **k: QtWidgets.QMessageBox.StandardButton.Yes)
@@ -258,4 +260,30 @@ def test_status_draft_tick_and_submitted_leaves_list(app, tmp_path, monkeypatch)
     left = w.items[1]
     assert left.stage == Stage.PARTICIPANTS_SAVED and "draft" in left.last_error
     assert os.path.exists(rec / "r2.png") and "Shop 2" not in warnings[0] and "r2.png" in warnings[0]
+    w.close()
+
+
+def test_submitted_receipt_whose_file_is_gone_stays_listed(app, tmp_path, monkeypatch):
+    from igloo_app.models import ExpenseItem, Stage
+    from igloo_app.ui.main_window import MainWindow
+
+    class Svc:
+        def recent_open_draft_id(self):
+            return None
+
+        def submit_expense(self, eid):
+            return {"status": 2}
+
+    store = Store.for_user(tmp_path, "u1")
+    store.save_item(ExpenseItem(path=str(tmp_path / "gone.png"), sha256="x", stage=Stage.PARTICIPANTS_SAVED,
+                                perk_expense_id="E1", merchant="Shop", dirty=False, comment="c"))
+    w = MainWindow(Svc(), store, company.load(tmp_path), Participant(email="me@x.com", name="Me"), "Me", lambda: None)
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "question", lambda *a, **k: QtWidgets.QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *a, **k: warnings.append(a[2]))
+    w.model.item(0, 0).setCheckState(QtCore.Qt.CheckState.Checked)
+    w.submit()
+    assert pump(app, lambda: not w.busy and warnings)
+    assert [it.merchant for it in w.items] == ["Shop"]
+    assert w.items[0].stage == Stage.SUBMITTED and "Couldn't find the receipt file" in w.items[0].last_error
     w.close()
