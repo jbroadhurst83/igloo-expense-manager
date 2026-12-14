@@ -119,3 +119,13 @@ Read-only probe on the test draft (Edge, persistent profile, Jesse signed in onc
 - Filter checked against Jesse's real emails (Dec 12): subject prefix `[Igloo Vision]` / `[Personal]`, body "Trip type Business" /
   "Order type Business", company under Payments. Personal receipts also reach the work inbox. Trip date taken from the body
   (resent receipts carry a later email date). Set-up guide: docs/UBER_RECEIPTS.md.
+
+## Receipt states in the list (2026-12-14)
+
+- **Draft**: Perk has read the receipt and its details show in the app (also after an edit that isn't saved yet).
+- **Green tick**: Save to Perk succeeded and every field and participant was confirmed. Editing it again turns it back to Draft.
+- **Submitted**: after Submit, the app re-reads the expense and only counts it as submitted once Perk's status has left
+  Draft / Needs revision (status 0 or 1). Then the file moves to a `Submitted` subfolder and the receipt leaves the main
+  list (kept in the local database, so it's never re-imported). If Perk still shows a draft, or the file can't be moved,
+  the receipt stays in the list with the error.
+- Assumption to confirm live: Perk's numeric status for "In approval" is 2 or above (0 = Draft, 1 = Needs revision).

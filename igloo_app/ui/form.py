@@ -288,6 +288,17 @@ class ExpenseForm(QScrollArea):
         fo = self.fo or FormOptions()
         if item is None:
             self.header.setText("No receipt selected · pick one from the list to edit it")
+            # Blank, greyed fields: never leave a removed or submitted receipt's details showing.
+            self.merchant.clear()
+            self.amount.setValue(0)
+            self.tax.setText("")
+            self.comment.clear()
+            self.participants.set_people([])
+            for cb in [self.category, self.cost, *self.tag_combos.values()]:
+                cb.setCurrentIndex(0 if cb.count() else -1)
+            self.warn.setText("")
+            self.problems.setText("")
+            self.open_btn.setVisible(False)
             self._loading = False
             return
         self.header.setText(item.file_name)

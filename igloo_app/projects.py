@@ -162,6 +162,8 @@ def file_into_project(item: ExpenseItem, project: Project) -> Optional[str]:
 
 
 def file_as_submitted(item: ExpenseItem) -> Optional[str]:
+    if not Path(item.path).exists():   # moved, renamed or folder offline: nothing was filed
+        return f"Couldn't find the receipt file to move it into the Submitted folder ({item.path})."
     try:
         move_file(item, Path(item.path).parent / SUBMITTED_DIR)
         return None

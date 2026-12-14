@@ -59,6 +59,9 @@ class FakeService:
 
     def submit_expense(self, eid):
         self.calls.append(("submit", eid))
+        if not getattr(self, "submit_stays_draft", False):
+            self.expenses.setdefault(eid, {"id": eid})["status"] = 2   # Perk: "In approval"
+        return {}
 
 
 @pytest.fixture
@@ -355,3 +358,24 @@ def test_participants_already_in_perk_need_no_browser(env):
     wf.participants_writer = None
     wf.save_to_perk(item, fo)
     assert item.stage == Stage.PARTICIPANTS_SAVED and item.last_error == ""
+
+
+def test_submit_only_counts_once_perk_confirms(env):
+    wf, svc, store, fo, item = env
+    wf.read_with_perk(item, fo)
+    item.comment = "x"
+    wf.save_to_perk(item, fo)
+    svc.submit_stays_draft = True
+    svc.expenses[item.perk_expense_id]["status"] = 0
+    with pytest.raises(PerkToolError, match="still shows this expense as a draft"):
+        wf.submit(item)
+    assert item.stage == Stage.PARTICIPANTS_SAVED and item.last_error
+    svc.submit_stays_draft = False
+    wf.submit(item)
+    assert item.stage == Stage.SUBMITTED and not item.last_error
+
+
+def test_submitted_status_values():
+    from igloo_app.workflow import is_submitted_status
+    assert not any(is_submitted_status(s) for s in (None, "", 0, 1, "0", "Draft", "needsRevision"))
+    assert all(is_submitted_status(s) for s in (2, 3, "2", "InApproval", "inReview"))
