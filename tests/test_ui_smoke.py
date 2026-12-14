@@ -637,7 +637,7 @@ def test_open_receipts_folder_menu(app, tmp_path, monkeypatch):
     acts = [a for a in w.folders_menu.actions() if a.text()]
     assert [a.text() for a in acts] == [str(tmp_path)]
     acts[0].trigger()
-    assert opened == [str(tmp_path)]
+    assert [Path(o) for o in opened] == [tmp_path]   # Qt gives forward slashes on Windows
     assert "Open receipts folder" in [a.text() for a in w.menuBar().actions()[0].menu().actions()]
     w.close()
 
