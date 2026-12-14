@@ -12,6 +12,7 @@ function show(items) {
 cb.addEventListener('input', () => {
   clearTimeout(timer);
   timer = setTimeout(async () => {
+    await new Promise(ok => setTimeout(ok, 1500));   // a slow search
     const r = await fetch('/api/spend/tags/options.json?search=' + encodeURIComponent(cb.value));
     const all = (await r.json()).data.items;
     show(all.filter(o => o.label.toLowerCase().includes(cb.value.toLowerCase())).slice(0, 20));

@@ -45,7 +45,7 @@ class PerkSearchDialog(QDialog):
         self.b_use = QPushButton("Use this project", objectName="Primary")
         self.b_use.setEnabled(False)
         self.b_use.clicked.connect(self.use)
-        cancel = QPushButton("Cancel")
+        self.b_cancel = cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
         bottom = QHBoxLayout()
         bottom.addStretch(1)
@@ -60,7 +60,7 @@ class PerkSearchDialog(QDialog):
 
     def _set_busy(self, busy: bool, text: str) -> None:
         self.busy = busy
-        for w in (self.query, self.b_search, self.results):
+        for w in (self.query, self.b_search, self.results, self.b_cancel):
             w.setEnabled(not busy)
         self.b_use.setEnabled(not busy and self.results.currentRow() >= 0)
         (self.spinner.start if busy else self.spinner.stop)()
@@ -87,6 +87,14 @@ class PerkSearchDialog(QDialog):
             self._set_busy(False, f"Couldn't search Perk: {e}")
 
         worker.run(self.search_fn, q, on_done=done, on_failed=failed)
+
+    def reject(self) -> None:
+        # The search's browser holds Perk's browser profile until it finishes: let it finish (it can't
+        # be stopped half way), so a later search or Save to Perk never finds the profile busy.
+        if self.busy:
+            self.info.setText("Still searching Perk… this window closes once the search has finished.")
+            return
+        super().reject()
 
     def use(self) -> None:
         it = self.results.currentItem()

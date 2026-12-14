@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, Iterator
 from urllib.parse import urlparse
 
-from .web_probe import LOGIN_WAIT_SECONDS, browser_profile_dir
+from .web_probe import LOGIN_WAIT_SECONDS, PROFILE_LOCK, browser_profile_dir
 
 ID_KEYS = ("id", "optionId", "tagId", "value", "key", "uuid")
 NAME_KEYS = ("name", "label", "displayName", "title", "text", "value")
@@ -127,17 +127,26 @@ def read_options(page, label: str) -> list[str]:
     return seen
 
 
-def search_options(page, label: str, query: str, settle_ms: int = 900) -> list[str]:
+def search_options(page, label: str, query: str, settle_ms: int = 900, response_ms: int = 10_000) -> list[str]:
     """Type into the dropdown like a person would and read what Perk offers for it."""
+    from playwright.sync_api import TimeoutError as PwTimeout
+
     box = _combobox(page, label).first
     box.click()
     page.keyboard.press("Control+A")
-    page.keyboard.type(query, delay=60)
+    # Perk searches the server after a pause in typing: wait for that answer before reading the list,
+    # or a slow search would look like "no matches".
+    try:
+        with page.expect_response(lambda r: "json" in (r.headers.get("content-type") or "")
+                                  and r.request.method in ("GET", "POST"), timeout=response_ms):
+            page.keyboard.type(query, delay=60)
+    except PwTimeout:
+        pass   # the list may filter without asking the server; the settle wait below covers that
     listbox = page.get_by_role("listbox").last
     listbox.wait_for(timeout=10_000)
     last: list[str] = []
     stable = 0
-    for _ in range(40):   # wait until the results stop changing (Perk searches as you type)
+    for _ in range(60):   # then wait until the results stop changing
         page.wait_for_timeout(250)
         now = [_norm(t) for t in listbox.get_by_role("option").all_inner_texts() if _norm(t)]
         stable = stable + 1 if now == last else 0
@@ -181,7 +190,7 @@ def _run(expense_url: str, label: str, action, headless: bool, channel: str) -> 
         except Exception:   # noqa: BLE001  (bodies of redirects, aborted requests)
             pass
 
-    with sync_playwright() as pw:
+    with PROFILE_LOCK, sync_playwright() as pw:
         try:
             ctx = pw.chromium.launch_persistent_context(str(browser_profile_dir()), channel=channel, headless=headless)
         except Exception:

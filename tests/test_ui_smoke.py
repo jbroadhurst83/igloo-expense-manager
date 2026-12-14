@@ -546,3 +546,19 @@ def test_perk_search_dialog(app):
     d2.query.setText("zzz")
     d2.run_search()
     assert pump(app, lambda: not d2.busy) and "Nothing in Perk matches" in d2.info.text()
+
+
+def test_perk_search_dialog_waits_for_search_before_closing(app):
+    import threading
+    from igloo_app.ui.perk_search import PerkSearchDialog
+    gate = threading.Event()
+    d = PerkSearchDialog("Project Name", lambda q: (gate.wait(3), [("p", "IGV1216 Shell")])[1])
+    d.show()
+    d.query.setText("shell")
+    d.run_search()
+    d.reject()                                   # Cancel / Esc while searching
+    assert d.isVisible() and d.busy and not d.b_cancel.isEnabled()
+    gate.set()
+    assert pump(app, lambda: not d.busy)
+    d.reject()
+    assert not d.isVisible()
